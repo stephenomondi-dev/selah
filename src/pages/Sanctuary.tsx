@@ -5,7 +5,10 @@ import { useToast } from '../context/ToastContext'
 import type { CarouselCard } from '../types'
 import { ChevronLeft, ChevronRight, Plus, Shield, Settings as SettingsIcon, X, Edit, Eye, EyeOff, Trash2, BookOpen } from 'lucide-react'
 import ConfirmModal from '../components/ConfirmModal'
+<<<<<<< HEAD
 import { InstallButton } from '../components/InstallButton'
+=======
+>>>>>>> c54b634 (Add Selah PWA, AI CRUD actions, and Android APK workflow)
 
 const formatDate = (date: Date): string => {
   return date.toLocaleDateString('en-US', {
@@ -315,8 +318,11 @@ const Sanctuary: React.FC = () => {
         </div>
       </div>
 
+<<<<<<< HEAD
       <InstallButton theme={theme} />
 
+=======
+>>>>>>> c54b634 (Add Selah PWA, AI CRUD actions, and Android APK workflow)
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <h3 className={`font-display text-lg font-semibold ${goldColor}`}>Scripture Memory</h3>
