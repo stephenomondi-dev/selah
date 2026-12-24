@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { Check, ChevronDown, ChevronUp, X, Menu, Book, Heart, Zap, Lock } from 'lucide-react'
-import { signIn, signUp, getCurrentUser } from '../lib/supabase'
+import { signIn, getCurrentUser } from '../lib/supabase'
 import ContactModal from '../components/ContactModal'
 import { TIERS, type TierId } from '../config/tiers'
 
@@ -53,7 +53,10 @@ const Landing: React.FC = () => {
       if (isSignIn) {
         // Sign in - no verification check needed for now
         const { error } = await signIn(email, password)
-        if (error) throw error
+        if (error) {
+          console.error('Sign in error:', error)
+          throw error
+        }
         
         setMessage({ type: 'success', text: 'Signed in successfully!' })
         setTimeout(() => window.location.href = '/app', 1000)
@@ -80,6 +83,9 @@ const Landing: React.FC = () => {
         setAuthStep('verify')
       }
     } catch (error: any) {
+      // Log detailed error for debugging
+      console.error('Auth error:', error)
+      
       // Check if error is "already registered" - switch to verification step
       const errorMessage = error.message || 'Authentication failed'
       if (errorMessage.toLowerCase().includes('already') || errorMessage.toLowerCase().includes('registered') || errorMessage.toLowerCase().includes('user already registered')) {
@@ -100,12 +106,17 @@ const Landing: React.FC = () => {
     setMessage(null)
 
     try {
+      // Send verification code with password (for signup) to set it during user creation
       const response = await fetch(`${import.meta.env.VITE_API_URL}/auth/verify-code`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ email, code: verificationCode }),
+        body: JSON.stringify({ 
+          email, 
+          code: verificationCode,
+          password: !isSignIn ? password : undefined, // Only send password for signup
+        }),
       })
 
       const data = await response.json()
@@ -114,37 +125,13 @@ const Landing: React.FC = () => {
         throw new Error(data.error || 'Invalid verification code')
       }
 
-      // Code verified, now create account
-      const { error: signUpError } = await signUp(email, password, fullName)
-      
-      if (signUpError) {
-        // If user already exists, try to sign them in instead
-        const errorMessage = signUpError.message || ''
-        if (errorMessage.toLowerCase().includes('already') || errorMessage.toLowerCase().includes('registered')) {
-          // User exists - sign them in
-          const { error: signInError } = await signIn(email, password)
-          if (signInError) throw signInError
-          
-          // Set selected tier if needed
-          if (intendedTier !== 'trial') {
-            const signInResult = await signIn(email, password)
-            if (signInResult.data.session?.access_token) {
-              await fetch(`${import.meta.env.VITE_API_URL}/auth/set-selected-tier`, {
-                method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Authorization': `Bearer ${signInResult.data.session.access_token}`,
-                },
-                body: JSON.stringify({ tier: intendedTier }),
-              })
-            }
-          }
-
-          setMessage({ type: 'success', text: 'Email verified! You are now signed in.' })
-          setTimeout(() => window.location.href = '/app', 1000)
-          return
-        }
-        throw signUpError
+      // Verification successful - user is now created/updated by the Worker
+      // Sign in to get session
+      const { error: signInError } = await signIn(email, password)
+      if (signInError) {
+        // Log detailed error for debugging
+        console.error('Sign in error after verification:', signInError)
+        throw new Error(signInError.message || 'Failed to sign in after verification')
       }
 
       // Set selected tier if needed
@@ -162,12 +149,11 @@ const Landing: React.FC = () => {
         }
       }
 
-      setMessage({ type: 'success', text: 'Account created and verified! You can now sign in.' })
-      setIsSignIn(true)
-      setAuthStep('account')
-      setVerificationCode('')
-      sessionStorage.removeItem('verificationCodeHash')
+      setMessage({ type: 'success', text: 'Email verified! You are now signed in.' })
+      setTimeout(() => window.location.href = '/app', 1000)
     } catch (error: any) {
+      // Log detailed error for debugging
+      console.error('Verification error:', error)
       setMessage({ type: 'error', text: error.message || 'Verification failed' })
     } finally {
       setLoading(false)

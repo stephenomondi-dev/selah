@@ -804,7 +804,7 @@ async function handleSendVerification(request, env) {
  */
 async function handleVerifyCode(request, env) {
   try {
-    const { email, code } = await request.json();
+    const { email, code, password } = await request.json();
 
     if (!email || !code) {
       return new Response(
@@ -957,10 +957,23 @@ async function handleVerifyCode(request, env) {
 
     const user = users.find(u => u.email === email);
     
-    // If user doesn't exist, create them with email confirmed
+    // If user doesn't exist, create them with email confirmed and password if provided
     if (!user) {
       console.log('User not found, creating new user with email confirmed');
       try {
+        const createPayload = {
+          email: email,
+          email_confirm: true,
+          user_metadata: {
+            verified_via: 'brevo_code',
+          },
+        };
+
+        // Include password if provided during signup verification
+        if (password) {
+          createPayload.password = password;
+        }
+
         const createResponse = await fetch(`${supabaseUrl}/auth/v1/admin/users`, {
           method: 'POST',
           headers: {
@@ -968,13 +981,7 @@ async function handleVerifyCode(request, env) {
             'Authorization': `Bearer ${serviceRoleKey}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            email: email,
-            email_confirm: true,
-            user_metadata: {
-              verified_via: 'brevo_code',
-            },
-          }),
+          body: JSON.stringify(createPayload),
         });
 
         const status = createResponse.status;
@@ -1003,6 +1010,19 @@ async function handleVerifyCode(request, env) {
             
             if (existingUser) {
               // Update existing user's email confirmation
+              const updatePayload = {
+                email_confirm: true,
+                user_metadata: {
+                  ...existingUser.user_metadata,
+                  verified_via: 'brevo_code',
+                },
+              };
+
+              // Only update password if explicitly provided during signup verification
+              if (password) {
+                updatePayload.password = password;
+              }
+
               const updateResponse = await fetch(`${supabaseUrl}/auth/v1/admin/users/${existingUser.id}`, {
                 method: 'PUT',
                 headers: {
@@ -1010,13 +1030,7 @@ async function handleVerifyCode(request, env) {
                   'Authorization': `Bearer ${serviceRoleKey}`,
                   'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({
-                  email_confirm: true,
-                  user_metadata: {
-                    ...existingUser.user_metadata,
-                    verified_via: 'brevo_code',
-                  },
-                }),
+                body: JSON.stringify(updatePayload),
               });
 
               if (updateResponse.ok) {
