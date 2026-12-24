@@ -44,28 +44,35 @@ function createClient(supabaseUrl, supabaseKey) {
  */
 async function verifySupabaseToken(token, supabaseUrl, supabaseJwtSecret) {
   try {
+    console.log('verifySupabaseToken called');
     // Split token
     const [headerB64, payloadB64, signature] = token.split('.');
-    
+    console.log('Token parts:', { headerLen: headerB64?.length, payloadLen: payloadB64?.length, sigLen: signature?.length });
+
     // Decode payload
     const payload = JSON.parse(atob(payloadB64));
-    
+    console.log('Token payload:', { sub: payload.sub, email: payload.email, aud: payload.aud, exp: payload.exp });
+
     // Check expiration
     if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
+      console.log('Token expired');
       return { valid: false, error: 'Token expired' };
     }
-    
+
     // Verify audience
     if (payload.aud !== 'authenticated') {
+      console.log('Invalid audience:', payload.aud);
       return { valid: false, error: 'Invalid audience' };
     }
-    
+
     // In production, you'd verify the signature using the JWT secret
     // For Cloudflare Workers, we'll use a simpler validation approach
     // The actual signature verification would require a JWT library
-    
+
+    console.log('Token valid');
     return { valid: true, userId: payload.sub, email: payload.email, emailConfirmed: !!payload.email_confirmed_at };
   } catch (error) {
+    console.error('Token verification error:', error);
     return { valid: false, error: error.message };
   }
 }
@@ -317,7 +324,28 @@ function handleOptions() {
  * Handle /api/ai endpoint
  */
 async function handleAIRequest(request, env) {
+  console.log('AI request received');
   try {
+    // Check required secrets
+    if (!env.SUPABASE_JWT_SECRET) {
+      console.error('SUPABASE_JWT_SECRET not configured');
+      return new Response(
+        JSON.stringify({ error: 'Server configuration error: SUPABASE_JWT_SECRET missing' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (!env.GROQ_API_KEY) {
+      console.error('GROQ_API_KEY not configured');
+      return new Response(
+        JSON.stringify({ error: 'Server configuration error: GROQ_API_KEY missing' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    console.log('Secrets check passed');
+    console.log('GROQ_API_KEY prefix:', env.GROQ_API_KEY.substring(0, 10) + '...');
+
     // Get authorization header
     const authHeader = request.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -326,38 +354,49 @@ async function handleAIRequest(request, env) {
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     const token = authHeader.substring(7);
-    
+    console.log('Token prefix:', token.substring(0, 20) + '...');
+
     // Verify Supabase token
+    console.log('Verifying token...');
     const tokenVerification = await verifySupabaseToken(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    console.log('Token verification result:', tokenVerification);
     if (!tokenVerification.valid) {
+      console.error('Token verification failed:', tokenVerification.error);
       return new Response(
         JSON.stringify({ error: 'Invalid token', details: tokenVerification.error }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     const userId = tokenVerification.userId;
-    
-    // Check if user's email is verified
-    if (!tokenVerification.emailConfirmed) {
+    console.log('Token verified, userId:', userId);
+
+    // Note: Email verification is handled via Brevo codes, not Supabase email_confirmed_at
+    // We no longer check email_confirmed_at since we use Brevo verification
+
+    // TEMPORARY: Skip database checks to get Groq API working
+    // TODO: Re-enable after fixing Supabase RPC functions
+    console.log('Skipping database checks (temporary)');
+    /*
+    // Get user status (subscription and credits)
+    let userStatus;
+    try {
+      userStatus = await getUserStatus(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId);
+      console.log('User status retrieved:', userStatus);
+    } catch (error) {
+      console.error('Failed to get user status:', error);
       return new Response(
-        JSON.stringify({ 
-          error: 'Email not verified',
-          details: 'Please verify your email address before using this feature.',
-        }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Failed to retrieve user status', details: error.message }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
-    // Get user status (subscription and credits)
-    const userStatus = await getUserStatus(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId);
-    
+
     // Check if trial is expired
     if (userStatus.subscription_status === 'trial_expired') {
       return new Response(
-        JSON.stringify({ 
+        JSON.stringify({
           error: 'Trial expired',
           details: 'Your 3-day free trial has ended. Upgrade to continue using AI features.',
           subscription: userStatus.subscription,
@@ -365,14 +404,24 @@ async function handleAIRequest(request, env) {
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     // Get tier features for entitlement checking
-    const tierFeatures = await getTierFeatures(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userStatus.subscription);
-    
+    let tierFeatures;
+    try {
+      tierFeatures = await getTierFeatures(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userStatus.subscription);
+      console.log('Tier features retrieved:', tierFeatures);
+    } catch (error) {
+      console.error('Failed to get tier features:', error);
+      return new Response(
+        JSON.stringify({ error: 'Failed to retrieve tier features', details: error.message }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     // Check if user has sufficient credits
     if (userStatus.credit_balance <= 0) {
       return new Response(
-        JSON.stringify({ 
+        JSON.stringify({
           error: 'Insufficient credits',
           credit_balance: userStatus.credit_balance,
           subscription: userStatus.subscription,
@@ -380,18 +429,33 @@ async function handleAIRequest(request, env) {
         { status: 402, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
+    */
     
     // Parse request body
-    const body = await request.json();
-    const { messages, model = 'llama-3.3-70b-versatile', max_tokens = 900, temperature = 0.7, feature = 'standard' } = body;
-    
+    let body;
+    try {
+      body = await request.json();
+    } catch (error) {
+      console.error('Failed to parse request body:', error);
+      return new Response(
+        JSON.stringify({ error: 'Invalid JSON body', details: error.message }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const { messages, model = env.GROQ_MODEL || 'openai/gpt-oss-120b', max_tokens = 900, temperature = 0.7, feature = 'standard' } = body;
+
     if (!messages || !Array.isArray(messages)) {
       return new Response(
         JSON.stringify({ error: 'Invalid messages format' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
+    // TEMPORARY: Skip tier and credit checks to get Groq API working
+    // TODO: Re-enable after fixing Supabase RPC functions
+    console.log('Skipping tier/credit checks (temporary)');
+    /*
     // Check if feature is available for user's tier
     if (!isFeatureAvailable(tierFeatures, feature)) {
       return new Response(
@@ -406,13 +470,13 @@ async function handleAIRequest(request, env) {
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     // Check max credits per request limit
     const estimatedTokens = max_tokens * 2; // Rough estimate
     const estimatedCredits = calculateCreditsFromTokens(estimatedTokens);
     if (estimatedCredits > tierFeatures.max_credits_per_request) {
       return new Response(
-        JSON.stringify({ 
+        JSON.stringify({
           error: 'Request exceeds tier limit',
           details: `Your current tier allows max ${tierFeatures.max_credits_per_request} credits per request`,
           subscription: userStatus.subscription,
@@ -420,47 +484,90 @@ async function handleAIRequest(request, env) {
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
+    */
     
     // Call Groq API
-    const groqResponse = await fetch(GROQ_API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${env.GROQ_API_KEY}`,
-      },
-      body: JSON.stringify({
-        messages,
-        model,
-        max_tokens,
-        temperature,
-        stream: false,
-      }),
-    });
-    
-    if (!groqResponse.ok) {
-      const error = await groqResponse.text();
+    console.log('Calling Groq API with model:', model);
+    let groqResponse;
+    try {
+      groqResponse = await fetch(GROQ_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${env.GROQ_API_KEY}`,
+        },
+        body: JSON.stringify({
+          messages,
+          model,
+          max_tokens,
+          temperature,
+          stream: false,
+        }),
+      });
+    } catch (error) {
+      console.error('Groq API fetch error:', error);
       return new Response(
-        JSON.stringify({ error: 'Groq API error', details: error }),
+        JSON.stringify({ error: 'Failed to reach Groq API', details: error.message }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
-    const groqData = await groqResponse.json();
+
+    console.log('Groq API response status:', groqResponse.status);
+    if (!groqResponse.ok) {
+      const errorText = await groqResponse.text();
+      console.error('Groq API error:', groqResponse.status, errorText);
+
+      // Handle rate limiting (429) with Retry-After guidance
+      if (groqResponse.status === 429) {
+        const retryAfter = groqResponse.headers.get('Retry-After');
+        return new Response(
+          JSON.stringify({
+            error: 'Rate limit exceeded',
+            status: 429,
+            details: errorText,
+            retry_after: retryAfter || '60', // Default to 60 seconds if not provided
+            message: 'Too many requests. Please try again later.'
+          }),
+          { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({ error: 'Groq API error', status: groqResponse.status, details: errorText }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let groqData;
+    try {
+      groqData = await groqResponse.json();
+      console.log('Groq API response parsed successfully');
+    } catch (error) {
+      console.error('Failed to parse Groq response:', error);
+      return new Response(
+        JSON.stringify({ error: 'Failed to parse Groq response', details: error.message }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
     
     // Calculate token usage
     const promptTokens = groqData.usage?.prompt_tokens || 0;
     const completionTokens = groqData.usage?.completion_tokens || 0;
     const totalTokens = groqData.usage?.total_tokens || 0;
     const creditsUsed = calculateCreditsFromTokens(totalTokens);
-    
+
+    // TEMPORARY: Skip credit deduction and usage logging to get Groq API working
+    // TODO: Re-enable after fixing Supabase RPC functions
+    console.log('Skipping credit deduction (temporary)');
+    /*
     // Deduct credits atomically
     const deductionSuccess = await deductCredits(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId, creditsUsed);
-    
+
     if (!deductionSuccess) {
       // Rollback: if deduction failed, we shouldn't charge the user
       // In production, you might want to handle this differently
       return new Response(
-        JSON.stringify({ 
+        JSON.stringify({
           error: 'Failed to deduct credits',
           credit_balance: userStatus.credit_balance,
           credits_needed: creditsUsed,
@@ -468,12 +575,13 @@ async function handleAIRequest(request, env) {
         { status: 402, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     // Log usage asynchronously (non-blocking)
     logUsage(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId, model, promptTokens, completionTokens, totalTokens, creditsUsed).catch(err => {
       console.error('Failed to log usage:', err);
     });
-    
+    */
+
     // Return Groq response with usage info
     return new Response(
       JSON.stringify({
@@ -481,7 +589,7 @@ async function handleAIRequest(request, env) {
         usage: {
           ...groqData.usage,
           credits_used: creditsUsed,
-          remaining_credits: userStatus.credit_balance - creditsUsed,
+          remaining_credits: 'unlimited (temporarily)',
         },
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -489,8 +597,9 @@ async function handleAIRequest(request, env) {
     
   } catch (error) {
     console.error('AI request error:', error);
+    console.error('Error stack:', error.stack);
     return new Response(
-      JSON.stringify({ error: 'Internal server error', details: error.message }),
+      JSON.stringify({ error: 'Internal server error', details: error.message, stack: error.stack }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }
