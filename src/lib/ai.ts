@@ -35,7 +35,7 @@ const API_URL = import.meta.env.VITE_API_URL || 'https://selah-api.evalora-studi
  */
 export async function callSelahAI(
   messages: ChatMessage[],
-  model: string = 'llama-3.3-70b-versatile',
+  model: string = 'openai/gpt-oss-120b',
   maxTokens: number = 900,
   temperature: number = 0.7
 ): Promise<ChatResponse | ApiError> {
@@ -88,7 +88,7 @@ export async function callSelahAI(
  */
 export async function streamSelahAI(
   messages: ChatMessage[],
-  model: string = 'llama-3.3-70b-versatile',
+  model: string = 'openai/gpt-oss-120b',
   maxTokens: number = 900,
   temperature: number = 0.7,
   _onChunk: (chunk: string) => void

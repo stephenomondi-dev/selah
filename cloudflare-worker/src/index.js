@@ -445,6 +445,11 @@ async function handleAIRequest(request, env) {
 
     const { messages, model = env.GROQ_MODEL || 'openai/gpt-oss-120b', max_tokens = 900, temperature = 0.7, feature = 'standard' } = body;
 
+    // Normalize/allowlist model - map deprecated IDs to current default
+    const deprecatedModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'];
+    const normalizedModel = deprecatedModels.includes(model) ? (env.GROQ_MODEL || 'openai/gpt-oss-120b') : model;
+    console.log('Model normalization:', { requested: model, normalized: normalizedModel });
+
     if (!messages || !Array.isArray(messages)) {
       return new Response(
         JSON.stringify({ error: 'Invalid messages format' }),
@@ -487,7 +492,7 @@ async function handleAIRequest(request, env) {
     */
     
     // Call Groq API
-    console.log('Calling Groq API with model:', model);
+    console.log('Calling Groq API with model:', normalizedModel);
     let groqResponse;
     try {
       groqResponse = await fetch(GROQ_API_URL, {
@@ -498,7 +503,7 @@ async function handleAIRequest(request, env) {
         },
         body: JSON.stringify({
           messages,
-          model,
+          model: normalizedModel,
           max_tokens,
           temperature,
           stream: false,
@@ -577,7 +582,7 @@ async function handleAIRequest(request, env) {
     }
 
     // Log usage asynchronously (non-blocking)
-    logUsage(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId, model, promptTokens, completionTokens, totalTokens, creditsUsed).catch(err => {
+    logUsage(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId, normalizedModel, promptTokens, completionTokens, totalTokens, creditsUsed).catch(err => {
       console.error('Failed to log usage:', err);
     });
     */

@@ -30,6 +30,32 @@ const ChatModal: React.FC<{
   const goldColor = theme === 'night' ? 'text-night-gold' : 'text-day-gold'
   const inputBg = theme === 'night' ? 'bg-night-bg' : 'bg-day-bg'
 
+  // Repair common UTF-8/CP1252 mojibake encoding glitches
+  const repairMojibake = (text: string): string => {
+    return text
+      .replace(/â€¢/g, '•')
+      .replace(/â€”/g, '—')
+      .replace(/â€“/g, '–')
+      .replace(/â€™/g, "'")
+      .replace(/â€œ/g, '"')
+      .replace(/â€/g, '"')
+      .replace(/â‚¬/g, '€')
+      .replace(/â„¢/g, '™')
+      .replace(/â€¦/g, '…')
+      .replace(/Ã¢/g, 'â')
+      .replace(/Ã©/g, 'é')
+      .replace(/Ã¨/g, 'è')
+      .replace(/Ã´/g, 'ô')
+      .replace(/Ã»/g, 'ù')
+      .replace(/Ã®/g, 'î')
+      .replace(/Ãª/g, 'ê')
+      .replace(/Ã«/g, 'ë')
+      .replace(/Ã¼/g, 'ü')
+      .replace(/Ã¶/g, 'ö')
+      .replace(/Ã¤/g, 'ä')
+      .replace(/ÃŸ/g, 'ß')
+  }
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [chatHistory, pendingActions])
@@ -260,7 +286,7 @@ Response format:
       }
 
       const content = data.choices?.[0]?.message?.content || ''
-      addChatMessage({ role: 'assistant', content })
+      addChatMessage({ role: 'assistant', content: repairMojibake(content) })
     } catch (error) {
       let errorMessage = 'I apologize, but I encountered an error. Please try again.'
       if (error && typeof error === 'object' && 'error' in error) {
@@ -420,12 +446,12 @@ Response format:
                         remarkPlugins={[remarkGfm]}
                         components={MarkdownComponents}
                       >
-                        {msg.content}
+                        {repairMojibake(msg.content)}
                       </ReactMarkdown>
                     </div>
                     {'speechSynthesis' in window && (
                       <button
-                        onClick={() => isSpeaking ? stopSpeaking() : speakText(msg.content)}
+                        onClick={() => isSpeaking ? stopSpeaking() : speakText(repairMojibake(msg.content))}
                         className={`flex items-center gap-1 text-xs ${mutedColor} hover:opacity-70 transition-colors`}
                       >
                         {isSpeaking ? <VolumeX size={12} /> : <Volume2 size={12} />}

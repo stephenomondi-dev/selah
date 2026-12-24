@@ -335,7 +335,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
                   onChange={(e) => setModel(e.target.value)}
                   className={`w-full p-3 text-sm ${inputBg} border ${borderColor} rounded-lg`}
                 >
-                  <option value="llama-3.3-70b-versatile">Llama 3.3 70B (Recommended)</option>
+                  <option value="openai/gpt-oss-120b">GPT OSS 120B (Recommended)</option>
                   <option value="llama-3.1-8b-instant">Llama 3.1 8B (Fast)</option>
                   <option value="mixtral-8x7b-32768">Mixtral 8x7B (Balanced)</option>
                 </select>
