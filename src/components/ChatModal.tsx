@@ -334,7 +334,7 @@ Response format:
     ),
     li: ({ children }: any) => (
       <li className={`text-sm leading-relaxed ${textColor}`}>
-        <span className={`${goldColor} mr-2`}>â€¢</span>{children}
+        <span className={`${goldColor} mr-2`}>•</span>{children}
       </li>
     ),
     blockquote: ({ children }: any) => (
