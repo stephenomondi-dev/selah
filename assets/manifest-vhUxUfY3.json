@@ -1,0 +1,19 @@
+{
+  "name": "Selah: Before the Throne",
+  "short_name": "Selah",
+  "description": "A spiritual companion for daily reflection and growth",
+  "start_url": "/selah/",
+  "scope": "/selah/",
+  "display": "standalone",
+  "background_color": "#0D1117",
+  "theme_color": "#0D1117",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/selah/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

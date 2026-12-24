@@ -1,0 +1,71 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --night-bg: #0D1117;
+  --night-surface: #161B22;
+  --night-gold: #E2B857;
+  --night-text: #F3EFE6;
+  --night-muted: #9BA1A6;
+
+  --day-bg: #FAF8F5;
+  --day-surface: #FFFFFF;
+  --day-ink: #1A1918;
+  --day-gold: #C59B27;
+  --day-sage: #3B5E4D;
+}
+
+body {
+  margin: 0;
+  font-family: 'Plus Jakarta Sans', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#root {
+  min-height: 100vh;
+}
+
+.bottom-nav {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 40;
+}
+
+.vitals-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vitals-card {
+  overflow: hidden;
+}
+
+/* Prose styles for markdown content */
+.prose {
+  max-width: none;
+}
+
+.prose p {
+  margin-bottom: 0.75rem;
+}
+
+.prose ul, .prose ol {
+  margin-bottom: 0.75rem;
+}
+
+.prose li {
+  margin-bottom: 0.25rem;
+}
+
+.prose blockquote {
+  margin-bottom: 0.75rem;
+}
+
+.overflow-wrap-anywhere {
+  overflow-wrap: anywhere;
+}
