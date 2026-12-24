@@ -15,7 +15,7 @@ const Landing: React.FC = () => {
   const [fullName, setFullName] = useState('')
   const [verificationCode, setVerificationCode] = useState('')
   const [loading, setLoading] = useState(false)
-  const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
   const [isStandalone, setIsStandalone] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [openFaq, setOpenFaq] = useState<number | null>(null)
@@ -80,7 +80,15 @@ const Landing: React.FC = () => {
         setAuthStep('verify')
       }
     } catch (error: any) {
-      setMessage({ type: 'error', text: error.message || 'Authentication failed' })
+      // Check if error is "already registered" - switch to verification step
+      const errorMessage = error.message || 'Authentication failed'
+      if (errorMessage.toLowerCase().includes('already') || errorMessage.toLowerCase().includes('registered') || errorMessage.toLowerCase().includes('user already registered')) {
+        // Email already exists - switch to verification/resend flow
+        setMessage({ type: 'info', text: 'Email already registered. Please verify your email or sign in.' })
+        setAuthStep('verify')
+      } else {
+        setMessage({ type: 'error', text: errorMessage })
+      }
     } finally {
       setLoading(false)
     }
@@ -107,8 +115,37 @@ const Landing: React.FC = () => {
       }
 
       // Code verified, now create account
-      const { error } = await signUp(email, password, fullName)
-      if (error) throw error
+      const { error: signUpError } = await signUp(email, password, fullName)
+      
+      if (signUpError) {
+        // If user already exists, try to sign them in instead
+        const errorMessage = signUpError.message || ''
+        if (errorMessage.toLowerCase().includes('already') || errorMessage.toLowerCase().includes('registered')) {
+          // User exists - sign them in
+          const { error: signInError } = await signIn(email, password)
+          if (signInError) throw signInError
+          
+          // Set selected tier if needed
+          if (intendedTier !== 'trial') {
+            const signInResult = await signIn(email, password)
+            if (signInResult.data.session?.access_token) {
+              await fetch(`${import.meta.env.VITE_API_URL}/auth/set-selected-tier`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Authorization': `Bearer ${signInResult.data.session.access_token}`,
+                },
+                body: JSON.stringify({ tier: intendedTier }),
+              })
+            }
+          }
+
+          setMessage({ type: 'success', text: 'Email verified! You are now signed in.' })
+          setTimeout(() => window.location.href = '/app', 1000)
+          return
+        }
+        throw signUpError
+      }
 
       // Set selected tier if needed
       if (intendedTier !== 'trial') {
@@ -588,19 +625,80 @@ const Landing: React.FC = () => {
                       required
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setAuthStep('account')}
-                    className="text-sm text-night-muted hover:text-night-text underline"
-                  >
-                    Back to account creation
-                  </button>
+                  {!isSignIn && (
+                    <>
+                      <div className="mt-4">
+                        <label className="block text-sm font-medium text-night-muted mb-2">
+                          Password
+                        </label>
+                        <input
+                          type="password"
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          className="w-full p-3 bg-night-bg border border-night-muted/20 rounded-lg text-night-text"
+                          required
+                          minLength={6}
+                        />
+                      </div>
+                      <div className="mt-4">
+                        <label className="block text-sm font-medium text-night-muted mb-2">
+                          Full Name
+                        </label>
+                        <input
+                          type="text"
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Your name"
+                          className="w-full p-3 bg-night-bg border border-night-muted/20 rounded-lg text-night-text"
+                        />
+                      </div>
+                    </>
+                  )}
+                  <div className="flex justify-between items-center mt-4">
+                    <button
+                      type="button"
+                      onClick={() => setAuthStep('account')}
+                      className="text-sm text-night-muted hover:text-night-text underline"
+                    >
+                      Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setLoading(true)
+                        try {
+                          const response = await fetch(`${import.meta.env.VITE_API_URL}/auth/send-verification`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ email, type: 'signup' }),
+                          })
+                          const data = await response.json()
+                          if (response.ok) {
+                            setMessage({ type: 'success', text: 'New code sent!' })
+                          } else {
+                            setMessage({ type: 'error', text: data.error || 'Failed to resend code' })
+                          }
+                        } catch (error: any) {
+                          setMessage({ type: 'error', text: error.message || 'Failed to resend code' })
+                        } finally {
+                          setLoading(false)
+                        }
+                      }}
+                      disabled={loading}
+                      className="text-sm text-night-gold hover:text-night-gold/80 underline disabled:opacity-50"
+                    >
+                      Resend Code
+                    </button>
+                  </div>
                 </>
               )}
 
               {message && (
                 <div className={`p-3 rounded-lg text-sm ${
-                  message.type === 'success' ? 'bg-green-500/20 text-green-400' : 'bg-red-500/20 text-red-400'
+                  message.type === 'success' ? 'bg-green-500/20 text-green-400' : 
+                  message.type === 'info' ? 'bg-blue-500/20 text-blue-400' :
+                  'bg-red-500/20 text-red-400'
                 }`}>
                   {message.text}
                 </div>
@@ -611,7 +709,7 @@ const Landing: React.FC = () => {
                 disabled={loading}
                 className="w-full py-3 bg-night-gold text-white rounded-lg font-medium hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {loading ? 'Processing...' : authStep === 'account' ? (isSignIn ? 'Sign In' : 'Send Verification Code') : 'Verify & Create Account'}
+                {loading ? 'Processing...' : authStep === 'account' ? (isSignIn ? 'Sign In' : 'Send Verification Code') : (isSignIn ? 'Verify & Sign In' : 'Verify & Create Account')}
               </button>
             </form>
 
