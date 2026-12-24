@@ -5,6 +5,7 @@ import { useToast } from '../context/ToastContext'
 import type { CarouselCard } from '../types'
 import { ChevronLeft, ChevronRight, Plus, Shield, Settings as SettingsIcon, X, Edit, Eye, EyeOff, Trash2, BookOpen } from 'lucide-react'
 import ConfirmModal from '../components/ConfirmModal'
+import { InstallButton } from '../components/InstallButton'
 
 const formatDate = (date: Date): string => {
   return date.toLocaleDateString('en-US', {
@@ -313,6 +314,8 @@ const Sanctuary: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <InstallButton theme={theme} />
 
       <div className="space-y-3">
         <div className="flex items-center justify-between">
