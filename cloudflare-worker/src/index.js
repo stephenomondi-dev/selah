@@ -983,6 +983,63 @@ async function handleVerifyCode(request, env) {
 
         console.log('Supabase createUser API response:', { status, statusText, body });
 
+        // If user already exists (409), look them up and update instead
+        if (status === 409) {
+          console.log('User already exists, looking up to update email confirmation');
+          
+          // Refresh user list to find the existing user
+          const listResponse2 = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=1000`, {
+            method: 'GET',
+            headers: {
+              'apikey': serviceRoleKey,
+              'Authorization': `Bearer ${serviceRoleKey}`,
+              'Content-Type': 'application/json',
+            },
+          });
+
+          if (listResponse2.ok) {
+            const data2 = JSON.parse(await listResponse2.text());
+            const existingUser = data2.users?.find(u => u.email === email);
+            
+            if (existingUser) {
+              // Update existing user's email confirmation
+              const updateResponse = await fetch(`${supabaseUrl}/auth/v1/admin/users/${existingUser.id}`, {
+                method: 'PUT',
+                headers: {
+                  'apikey': serviceRoleKey,
+                  'Authorization': `Bearer ${serviceRoleKey}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  email_confirm: true,
+                  user_metadata: {
+                    ...existingUser.user_metadata,
+                    verified_via: 'brevo_code',
+                  },
+                }),
+              });
+
+              if (updateResponse.ok) {
+                return new Response(
+                  JSON.stringify({ success: true, message: 'Email verified successfully' }),
+                  { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+                );
+              }
+            }
+          }
+          
+          // If we can't find or update the existing user, return an error
+          return new Response(
+            JSON.stringify({ 
+              error: 'User already exists but could not be updated', 
+              supabaseStatus: status,
+              supabaseStatusText: statusText,
+              supabaseBody: body
+            }),
+            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
+
         if (!createResponse.ok) {
           return new Response(
             JSON.stringify({ 
