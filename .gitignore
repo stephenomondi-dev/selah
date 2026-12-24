@@ -25,3 +25,6 @@ dist-ssr
 
 .backup_phase2_*/
 .env.local
+
+.backup_phase2_*/
+.env.local
