@@ -813,6 +813,42 @@ async function handleVerifyCode(request, env) {
       );
     }
 
+    // Check Supabase credentials upfront
+    if (!env.SUPABASE_URL) {
+      return new Response(
+        JSON.stringify({ error: 'SUPABASE_URL not configured in Worker secrets' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    if (!env.SUPABASE_SERVICE_ROLE_KEY) {
+      return new Response(
+        JSON.stringify({ error: 'SUPABASE_SERVICE_ROLE_KEY not configured in Worker secrets' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Clean Supabase URL and key - remove any hidden control characters
+    const supabaseUrl = env.SUPABASE_URL.toString().trim().replace(/[\x00-\x1F\x7F]/g, '');
+    const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY.toString().trim().replace(/[\x00-\x1F\x7F]/g, '');
+
+    // Validate Supabase URL format
+    if (!supabaseUrl.startsWith('http://') && !supabaseUrl.startsWith('https://')) {
+      return new Response(
+        JSON.stringify({ 
+          error: 'SUPABASE_URL must start with http:// or https://',
+          receivedUrl: supabaseUrl.substring(0, 50) + (supabaseUrl.length > 50 ? '...' : '')
+        }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Log cleaned values for debugging (without exposing secrets)
+    console.log('Supabase config check:', {
+      urlPrefix: supabaseUrl.substring(0, 20) + '...',
+      keyPrefix: serviceRoleKey.substring(0, 8) + '...'
+    });
+
     // In production, verify against KV storage
     const emailHash = hashEmail(email);
 
@@ -867,23 +903,52 @@ async function handleVerifyCode(request, env) {
       }
     }
 
-    // Mark email as verified in Supabase
-    const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
-
-    // Get user by email
+    // Mark email as verified in Supabase using direct REST API
+    // Get user by email using Supabase Auth Admin REST API
     let users;
     try {
-      const result = await supabase.auth.admin.listUsers();
-      users = result.data?.users;
-      if (!users) {
-        console.error('Supabase listUsers response:', result);
+      const listResponse = await fetch(`${supabaseUrl}/auth/v1/admin/users?page=1&per_page=1000`, {
+        method: 'GET',
+        headers: {
+          'apikey': serviceRoleKey,
+          'Authorization': `Bearer ${serviceRoleKey}`,
+          'Content-Type': 'application/json',
+        },
+      });
+
+      const status = listResponse.status;
+      const statusText = listResponse.statusText;
+      const body = await listResponse.text();
+
+      console.log('Supabase listUsers API response:', { status, statusText, body });
+
+      if (!listResponse.ok) {
         return new Response(
-          JSON.stringify({ error: 'Failed to list users from Supabase' }),
+          JSON.stringify({ 
+            error: 'Failed to list users from Supabase', 
+            supabaseStatus: status,
+            supabaseStatusText: statusText,
+            supabaseBody: body
+          }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      const data = JSON.parse(body);
+      users = data.users;
+
+      if (!users) {
+        console.log('Supabase listUsers missing users field:', data);
+        return new Response(
+          JSON.stringify({ 
+            error: 'Failed to list users from Supabase - unexpected response format',
+            supabaseResponse: data
+          }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
     } catch (listError) {
-      console.error('Supabase listUsers error:', listError);
+      console.log('Supabase listUsers exception:', listError);
       return new Response(
         JSON.stringify({ error: 'Failed to list users', details: listError.message }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -891,28 +956,91 @@ async function handleVerifyCode(request, env) {
     }
 
     const user = users.find(u => u.email === email);
+    
+    // If user doesn't exist, create them with email confirmed
     if (!user) {
-      return new Response(
-        JSON.stringify({ error: 'User not found' }),
-        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+      console.log('User not found, creating new user with email confirmed');
+      try {
+        const createResponse = await fetch(`${supabaseUrl}/auth/v1/admin/users`, {
+          method: 'POST',
+          headers: {
+            'apikey': serviceRoleKey,
+            'Authorization': `Bearer ${serviceRoleKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email: email,
+            email_confirm: true,
+            user_metadata: {
+              verified_via: 'brevo_code',
+            },
+          }),
+        });
+
+        const status = createResponse.status;
+        const statusText = createResponse.statusText;
+        const body = await createResponse.text();
+
+        console.log('Supabase createUser API response:', { status, statusText, body });
+
+        if (!createResponse.ok) {
+          return new Response(
+            JSON.stringify({ 
+              error: 'Failed to create user', 
+              supabaseStatus: status,
+              supabaseStatusText: statusText,
+              supabaseBody: body
+            }),
+            { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
+
+        return new Response(
+          JSON.stringify({ success: true, message: 'User created and email verified successfully' }),
+          { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      } catch (createError) {
+        console.log('Supabase createUser exception:', createError);
+        return new Response(
+          JSON.stringify({ error: 'Failed to create user', details: createError.message }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
     }
 
-    // Update user's email_confirmed_at
+    // User exists - update email_confirmed_at using Supabase Auth Admin REST API
     try {
-      const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
-        email_confirm: true,
+      const updateResponse = await fetch(`${supabaseUrl}/auth/v1/admin/users/${user.id}`, {
+        method: 'PUT',
+        headers: {
+          'apikey': serviceRoleKey,
+          'Authorization': `Bearer ${serviceRoleKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email_confirm: true,
+        }),
       });
 
-      if (updateError) {
-        console.error('Supabase updateUserById error:', updateError);
+      const status = updateResponse.status;
+      const statusText = updateResponse.statusText;
+      const body = await updateResponse.text();
+
+      console.log('Supabase updateUserById API response:', { status, statusText, body });
+
+      if (!updateResponse.ok) {
         return new Response(
-          JSON.stringify({ error: 'Failed to mark email as verified', details: updateError.message }),
+          JSON.stringify({ 
+            error: 'Failed to mark email as verified', 
+            supabaseStatus: status,
+            supabaseStatusText: statusText,
+            supabaseBody: body
+          }),
           { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }
     } catch (updateError) {
-      console.error('Supabase updateUserById exception:', updateError);
+      console.log('Supabase updateUserById exception:', updateError);
       return new Response(
         JSON.stringify({ error: 'Failed to mark email as verified', details: updateError.message }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
