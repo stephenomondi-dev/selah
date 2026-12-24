@@ -1,12 +1,10 @@
-name: Build Android APK
+name: Selah APK Build
 
 on:
-  push:
-    branches: [ main ]
   workflow_dispatch:
 
 jobs:
-  build:
+  android:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,18 +15,25 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - run: npm install
-      - run: npm run build
-      - run: |
-          if [ ! -d "android" ]; then
+      - name: Check project root
+        run: ls -la && test -f package.json
+      - name: Install and build web app
+        run: npm install --no-audit --no-fund && npm run build
+      - name: Sync Capacitor Android
+        run: |
+          if [ ! -d android ]; then
             npx cap add android
           fi
           npx cap sync android
-      - run: chmod +x android/gradlew
-      - working-directory: android
-        run: ./gradlew assembleDebug
-      - uses: actions/upload-artifact@v4
+      - name: Assemble debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
+      - name: Upload APK
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 30
+          name: selah-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: ignore
