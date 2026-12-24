@@ -1,12 +1,14 @@
-const CACHE_NAME = 'selah-v2';
-const STATIC_CACHE = 'selah-static-v2';
-const DYNAMIC_CACHE = 'selah-dynamic-v2';
+﻿const CACHE_NAME = 'selah-v5';
+const STATIC_CACHE = 'selah-static-v5';
+const DYNAMIC_CACHE = 'selah-dynamic-v5';
 
 const urlsToCache = [
-  './',
-  './index.html',
-  './manifest.json',
-  './favicon.svg',
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/favicon.svg',
+  '/icon-192.png',
+  '/icon-512.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -26,7 +28,9 @@ self.addEventListener('fetch', (event) => {
         .then((response) => {
           const responseClone = response.clone();
           caches.open(DYNAMIC_CACHE).then((cache) => {
-            cache.put(event.request, responseClone);
+            if (event.request.url.startsWith('http')) {
+              cache.put(event.request, responseClone);
+            }
           });
           return response;
         })
@@ -36,7 +40,10 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Cache-first for static assets (JS, CSS, images)
-  if (url.pathname.startsWith('/assets/') || url.pathname.includes('favicon') || url.pathname.includes('manifest')) {
+  if (url.pathname.startsWith('/assets/') || 
+      url.pathname.includes('favicon') || 
+      url.pathname.includes('manifest') ||
+      url.pathname.includes('icon-')) {
     event.respondWith(
       caches.match(event.request).then((response) => {
         if (response) {
@@ -45,7 +52,9 @@ self.addEventListener('fetch', (event) => {
         return fetch(event.request).then((response) => {
           const responseClone = response.clone();
           caches.open(DYNAMIC_CACHE).then((cache) => {
-            cache.put(event.request, responseClone);
+            if (event.request.url.startsWith('http')) {
+              cache.put(event.request, responseClone);
+            }
           });
           return response;
         });
@@ -72,3 +81,4 @@ self.addEventListener('activate', (event) => {
   );
   self.clients.claim();
 });
+

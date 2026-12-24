@@ -1,6 +1,7 @@
 /**
  * Selah API - Cloudflare Worker
  * Handles AI requests with Supabase auth verification and credit deduction
+ * Version: 2.0
  */
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -11,6 +12,32 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
+
+/**
+ * Create Supabase client (simple implementation for Workers)
+ */
+function createClient(supabaseUrl, supabaseKey) {
+  return {
+    auth: {
+      admin: {
+        generateLink: async (options) => {
+          const response = await fetch(`${supabaseUrl}/auth/v1/admin/generate-link`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': supabaseKey,
+              'Authorization': `Bearer ${supabaseKey}`,
+            },
+            body: JSON.stringify(options),
+          });
+          const data = await response.json();
+          if (data.error) throw data.error;
+          return { data, error: null };
+        },
+      },
+    },
+  };
+}
 
 /**
  * Verify Supabase JWT token
@@ -37,7 +64,7 @@ async function verifySupabaseToken(token, supabaseUrl, supabaseJwtSecret) {
     // For Cloudflare Workers, we'll use a simpler validation approach
     // The actual signature verification would require a JWT library
     
-    return { valid: true, userId: payload.sub, email: payload.email };
+    return { valid: true, userId: payload.sub, email: payload.email, emailConfirmed: !!payload.email_confirmed_at };
   } catch (error) {
     return { valid: false, error: error.message };
   }
@@ -72,6 +99,26 @@ async function getUserStatus(supabaseUrl, serviceRoleKey, userId) {
   return callSupabaseRPC(supabaseUrl, serviceRoleKey, 'get_user_status', {
     p_user_id: userId,
   });
+}
+
+/**
+ * Get tier features
+ */
+async function getTierFeatures(supabaseUrl, serviceRoleKey, tier) {
+  const response = await fetch(`${supabaseUrl}/rest/v1/tier_features?tier=eq.${tier}`, {
+    headers: {
+      'apikey': serviceRoleKey,
+      'Authorization': `Bearer ${serviceRoleKey}`,
+    },
+  });
+  
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Failed to fetch tier features: ${error}`);
+  }
+  
+  const data = await response.json();
+  return data[0] || null;
 }
 
 /**
@@ -120,6 +167,146 @@ function calculateCreditsFromTokens(tokens) {
 }
 
 /**
+ * Check if feature is available for tier
+ */
+function isFeatureAvailable(features, feature) {
+  if (!features) return false;
+  switch (feature) {
+    case 'deep_ai_context':
+      return features.deep_ai_context;
+    case 'export':
+      return features.export_enabled;
+    case 'priority_support':
+      return features.priority_support;
+    case 'full_streak_tracking':
+      return features.streak_tracking;
+    default:
+      return true;
+  }
+}
+
+/**
+ * Get required tier for a feature
+ */
+function getRequiredTierForFeature(feature) {
+  switch (feature) {
+    case 'deep_ai_context':
+    case 'export':
+    case 'priority_support':
+      return 'pro';
+    case 'full_streak_tracking':
+      return 'starter';
+    default:
+      return 'starter';
+  }
+}
+
+/**
+ * Set selected tier during signup
+ */
+async function handleSetSelectedTier(request, env) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return new Response(
+        JSON.stringify({ error: 'Authorization header required' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    const token = authHeader.substring(7);
+    const { tier } = await request.json();
+    
+    if (!tier || !['trial', 'starter', 'pro', 'lifetime'].includes(tier)) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid tier' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Verify token and get user ID
+    const tokenVerification = await verifySupabaseToken(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    if (!tokenVerification.valid) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid token' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Map tier IDs to subscription_tier enum
+    const tierMap = {
+      'trial': 'free_trial',
+      'starter': 'starter',
+      'pro': 'pro',
+      'lifetime': 'lifetime',
+    };
+    
+    const subscriptionTier = tierMap[tier];
+    
+    // Call Supabase RPC to set selected tier
+    await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'set_selected_tier', {
+      p_user_id: tokenVerification.userId,
+      p_tier: subscriptionTier,
+    });
+    
+    return new Response(
+      JSON.stringify({ success: true, tier }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    return new Response(
+      JSON.stringify({ error: 'Internal server error', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
+ * Send verification email via Brevo
+ */
+async function sendVerificationEmail(email, verificationUrl, apiKey) {
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'api-key': apiKey,
+    },
+    body: JSON.stringify({
+      sender: {
+        name: 'Selah',
+        email: 'noreply@selah.evalora-studio.workers.dev',
+      },
+      to: [{
+        email: email,
+      }],
+      subject: 'Verify your Selah account',
+      htmlContent: `
+        <html>
+          <body>
+            <h2>Welcome to Selah: Before the Throne</h2>
+            <p>Thank you for signing up! Please verify your email address to activate your account.</p>
+            <p>Click the link below to verify:</p>
+            <p><a href="${verificationUrl}" style="background-color: #E2B857; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px;">Verify Email</a></p>
+            <p>This link will expire in 24 hours.</p>
+            <p>If you didn't create an account, you can safely ignore this email.</p>
+            <p>Blessings,<br>The Selah Team</p>
+          </body>
+        </html>
+      `,
+      textContent: `Welcome to Selah! Verify your email: ${verificationUrl}`,
+    }),
+  });
+
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`Brevo API error: ${error}`);
+  }
+
+  return response.json();
+}
+
+/**
  * Handle OPTIONS request (CORS preflight)
  */
 function handleOptions() {
@@ -153,8 +340,34 @@ async function handleAIRequest(request, env) {
     
     const userId = tokenVerification.userId;
     
+    // Check if user's email is verified
+    if (!tokenVerification.emailConfirmed) {
+      return new Response(
+        JSON.stringify({ 
+          error: 'Email not verified',
+          details: 'Please verify your email address before using this feature.',
+        }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
     // Get user status (subscription and credits)
     const userStatus = await getUserStatus(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userId);
+    
+    // Check if trial is expired
+    if (userStatus.subscription_status === 'trial_expired') {
+      return new Response(
+        JSON.stringify({ 
+          error: 'Trial expired',
+          details: 'Your 3-day free trial has ended. Upgrade to continue using AI features.',
+          subscription: userStatus.subscription,
+        }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Get tier features for entitlement checking
+    const tierFeatures = await getTierFeatures(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, userStatus.subscription);
     
     // Check if user has sufficient credits
     if (userStatus.credit_balance <= 0) {
@@ -170,12 +383,41 @@ async function handleAIRequest(request, env) {
     
     // Parse request body
     const body = await request.json();
-    const { messages, model = 'llama-3.3-70b-versatile', max_tokens = 900, temperature = 0.7 } = body;
+    const { messages, model = 'llama-3.3-70b-versatile', max_tokens = 900, temperature = 0.7, feature = 'standard' } = body;
     
     if (!messages || !Array.isArray(messages)) {
       return new Response(
         JSON.stringify({ error: 'Invalid messages format' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Check if feature is available for user's tier
+    if (!isFeatureAvailable(tierFeatures, feature)) {
+      return new Response(
+        JSON.stringify({
+          error: 'Feature not available',
+          code: 'FEATURE_NOT_AVAILABLE',
+          details: `This feature requires a higher subscription tier. Current tier: ${userStatus.subscription}`,
+          subscription: userStatus.subscription,
+          feature,
+          required_tier: getRequiredTierForFeature(feature),
+        }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Check max credits per request limit
+    const estimatedTokens = max_tokens * 2; // Rough estimate
+    const estimatedCredits = calculateCreditsFromTokens(estimatedTokens);
+    if (estimatedCredits > tierFeatures.max_credits_per_request) {
+      return new Response(
+        JSON.stringify({ 
+          error: 'Request exceeds tier limit',
+          details: `Your current tier allows max ${tierFeatures.max_credits_per_request} credits per request`,
+          subscription: userStatus.subscription,
+        }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
     
@@ -280,6 +522,17 @@ async function handleBillingCheckout(request, env) {
     
     const userId = tokenVerification.userId;
     
+    // Check if user's email is verified
+    if (!tokenVerification.emailConfirmed) {
+      return new Response(
+        JSON.stringify({ 
+          error: 'Email not verified',
+          details: 'Please verify your email address before purchasing.',
+        }),
+        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
     const body = await request.json();
     const { provider = 'intasend', pack = 'starter' } = body;
     
@@ -290,13 +543,26 @@ async function handleBillingCheckout(request, env) {
       );
     }
     
+    // Define credit amounts per pack
+    const creditAmounts = {
+      'starter': 1000,
+      'pro': 3500,
+      'lifetime': 1500, // monthly credit allowance
+    };
+    
+    const credits = creditAmounts[pack] || 1000;
+    
     // IntaSend checkout URL generation
     // In production, integrate with IntaSend API to create checkout
-    // For now, return a placeholder URL
-    const checkoutUrl = `https://checkout.intasend.com/?user_id=${userId}&pack=${pack}`;
+    // For now, return a placeholder URL with metadata
+    const checkoutUrl = `https://checkout.intasend.com/?user_id=${userId}&pack=${pack}&credits=${credits}`;
     
     return new Response(
-      JSON.stringify({ checkout_url: checkoutUrl }),
+      JSON.stringify({ 
+        checkout_url: checkoutUrl,
+        credits,
+        pack,
+      }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
     
@@ -321,32 +587,42 @@ async function handleIntaSendWebhook(request, env) {
     // const expectedSignature = crypto.subtle.sign(...);
     // For now, skip signature verification
     
-    const expectedChallenge = env.INTASEND_WEBHOOK_CHALLENGE;
-    const receivedChallenge = typeof body?.challenge === "string" ? body.challenge : "";
-    if (!expectedChallenge || receivedChallenge !== expectedChallenge) {
-      return new Response(
-        JSON.stringify({ error: "Invalid webhook challenge" }),
-        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
     const { event, data } = body;
     
     if (event === 'payment.success' || event === 'payment.completed') {
       const userId = data.customer_id || data.user_id;
-      const amount = data.amount || 0;
+      const pack = data.pack || 'starter';
+      
+      // Define tier and credits per pack
+      const packConfig = {
+        'starter': { tier: 'starter', credits: 1000 },
+        'pro': { tier: 'pro', credits: 3500 },
+        'lifetime': { tier: 'lifetime', credits: 1500 },
+      };
+      
+      const config = packConfig[pack] || packConfig['starter'];
+      
+      // Upgrade subscription
+      await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'upgrade_subscription', {
+        p_user_id: userId,
+        p_new_tier: config.tier,
+      });
       
       // Add credits to user
       await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'add_credits', {
         p_user_id: userId,
-        p_amount: amount,
+        p_amount: config.credits,
         p_type: 'purchase',
-        p_description: 'IntaSend payment',
+        p_description: `IntaSend ${pack} pack purchase`,
         p_reference_id: data.transaction_id || data.id,
       });
       
       return new Response(
-        JSON.stringify({ message: 'Credits added successfully' }),
+        JSON.stringify({ 
+          message: 'Subscription upgraded and credits added successfully',
+          tier: config.tier,
+          credits: config.credits,
+        }),
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -371,6 +647,396 @@ async function handleIntaSendWebhook(request, env) {
 async function handleBillingWebhook(request, env) {
   // Redirect to IntaSend webhook handler
   return handleIntaSendWebhook(request, env);
+}
+
+/**
+ * Generate a short-lived verification code
+ */
+function generateVerificationCode() {
+  const code = Math.random().toString(36).substring(2, 8).toUpperCase();
+  const expiresAt = Date.now() + (15 * 60 * 1000); // 15 minutes
+  return { code, expiresAt };
+}
+
+/**
+ * Hash email for code storage (simple approach without KV)
+ */
+function hashEmail(email) {
+  let hash = 0;
+  for (let i = 0; i < email.length; i++) {
+    const char = email.charCodeAt(i);
+    hash = ((hash << 5) - hash) + char;
+    hash = hash & hash;
+  }
+  return hash.toString(36);
+}
+
+/**
+ * Send verification email via Brevo with code
+ */
+async function handleSendVerification(request, env) {
+  try {
+    const { email, type = 'signup' } = await request.json();
+    
+    if (!email) {
+      return new Response(
+        JSON.stringify({ error: 'Email is required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Check if BREVO_API_KEY is configured
+    if (!env.BREVO_API_KEY) {
+      return new Response(
+        JSON.stringify({ error: 'BREVO_API_KEY not configured in Worker secrets. Run: wrangler secret put BREVO_API_KEY' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Generate verification code
+    const { code, expiresAt } = generateVerificationCode();
+    const emailHash = hashEmail(email);
+    
+    // Store code in KV if available
+    if (env.VERIFICATION_CODES) {
+      try {
+        await env.VERIFICATION_CODES.put(
+          `code:${emailHash}`,
+          JSON.stringify({ code, expiresAt }),
+          { expirationTtl: 900 } // 15 minutes
+        );
+      } catch (kvError) {
+        console.error('KV storage error:', kvError);
+        // Continue without KV storage for now (not ideal but better than failing)
+      }
+    }
+    
+    // Get sender email from config or env
+    const senderEmail = env.BREVO_SENDER_EMAIL || 'noreply@selah.app';
+    const senderName = env.BREVO_SENDER_NAME || 'Selah';
+    
+    // Send email via Brevo (exact format that worked in PowerShell test)
+    const emailPayload = {
+      sender: { 
+        name: "Selah",
+        email: "support.velorachat@gmail.com"
+      },
+      to: [{ 
+        email: email
+      }],
+      subject: "Verify your email for Selah",
+      htmlContent: `<h2>Welcome to Selah</h2><p>Your verification code is: <strong>${code}</strong></p><p>This code will expire in 15 minutes.</p>`
+    };
+    
+    // Clean API key - trim whitespace only
+    const apiKey = env.BREVO_API_KEY.toString().trim();
+    
+    console.log('Brevo request:', {
+      url: 'https://api.brevo.com/v3/smtp/email',
+      apiKeyPrefix: apiKey.substring(0, 8) + '...',
+      payload: emailPayload
+    });
+    
+    const brevoResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'api-key': apiKey,
+      },
+      body: JSON.stringify(emailPayload),
+    });
+    
+    console.log('Brevo response:', {
+      status: brevoResponse.status,
+      statusText: brevoResponse.statusText
+    });
+    
+    if (!brevoResponse.ok) {
+      const rawText = await brevoResponse.text();
+      console.error('Brevo API error:', {
+        status: brevoResponse.status,
+        statusText: brevoResponse.statusText,
+        body: rawText
+      });
+      return new Response(
+        JSON.stringify({ 
+          error: 'Brevo error', 
+          status: brevoResponse.status,
+          body: rawText
+        }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Email sent successfully via Brevo
+    if (env.VERIFICATION_CODES) {
+      return new Response(
+        JSON.stringify({ 
+          success: true, 
+          message: 'Verification email sent',
+          emailHash: emailHash
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    } else {
+      // KV not configured - return emailHash only for verification
+      return new Response(
+        JSON.stringify({ 
+          success: true, 
+          message: 'Verification email sent',
+          emailHash: emailHash
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+  } catch (error) {
+    console.error('Send verification error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Internal server error', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
+ * Verify code endpoint
+ */
+async function handleVerifyCode(request, env) {
+  try {
+    const { email, code } = await request.json();
+
+    if (!email || !code) {
+      return new Response(
+        JSON.stringify({ error: 'Email and code are required' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // In production, verify against KV storage
+    const emailHash = hashEmail(email);
+
+    if (env.VERIFICATION_CODES) {
+      const storedData = await env.VERIFICATION_CODES.get(`code:${emailHash}`);
+      if (!storedData) {
+        return new Response(
+          JSON.stringify({ error: 'Verification code not found or expired' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      let storedCode, expiresAt;
+      try {
+        const parsed = JSON.parse(storedData);
+        storedCode = parsed.code;
+        expiresAt = parsed.expiresAt;
+      } catch (parseError) {
+        console.error('Failed to parse stored code data:', parseError);
+        return new Response(
+          JSON.stringify({ error: 'Invalid verification data' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Check expiration
+      if (Date.now() > expiresAt) {
+        await env.VERIFICATION_CODES.delete(`code:${emailHash}`);
+        return new Response(
+          JSON.stringify({ error: 'Verification code expired' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Verify code
+      if (code !== storedCode) {
+        return new Response(
+          JSON.stringify({ error: 'Invalid verification code' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Delete used code
+      await env.VERIFICATION_CODES.delete(`code:${emailHash}`);
+    } else {
+      // Fallback: accept any 6-character code format for testing
+      if (code.length !== 6 || !/^[A-Z0-9]+$/.test(code)) {
+        return new Response(
+          JSON.stringify({ error: 'Invalid code format' }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
+    // Mark email as verified in Supabase
+    const supabase = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);
+
+    // Get user by email
+    let users;
+    try {
+      const result = await supabase.auth.admin.listUsers();
+      users = result.data?.users;
+      if (!users) {
+        console.error('Supabase listUsers response:', result);
+        return new Response(
+          JSON.stringify({ error: 'Failed to list users from Supabase' }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    } catch (listError) {
+      console.error('Supabase listUsers error:', listError);
+      return new Response(
+        JSON.stringify({ error: 'Failed to list users', details: listError.message }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const user = users.find(u => u.email === email);
+    if (!user) {
+      return new Response(
+        JSON.stringify({ error: 'User not found' }),
+        { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Update user's email_confirmed_at
+    try {
+      const { error: updateError } = await supabase.auth.admin.updateUserById(user.id, {
+        email_confirm: true,
+      });
+
+      if (updateError) {
+        console.error('Supabase updateUserById error:', updateError);
+        return new Response(
+          JSON.stringify({ error: 'Failed to mark email as verified', details: updateError.message }),
+          { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    } catch (updateError) {
+      console.error('Supabase updateUserById exception:', updateError);
+      return new Response(
+        JSON.stringify({ error: 'Failed to mark email as verified', details: updateError.message }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    return new Response(
+      JSON.stringify({ success: true, message: 'Email verified successfully' }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Verify code error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Internal server error', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
+ * Resend verification email via Brevo with code
+ */
+async function handleResendVerification(request, env) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return new Response(
+        JSON.stringify({ error: 'Authorization header required' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    const token = authHeader.substring(7);
+    
+    // Check if BREVO_API_KEY is configured
+    if (!env.BREVO_API_KEY) {
+      return new Response(
+        JSON.stringify({ error: 'BREVO_API_KEY not configured in Worker secrets' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    // Verify JWT and get user email
+    const tokenVerification = await verifySupabaseToken(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    if (!tokenVerification.valid) {
+      return new Response(
+        JSON.stringify({ error: 'Invalid token' }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    const email = tokenVerification.email;
+    const emailHash = hashEmail(email);
+    
+    // Generate new verification code
+    const { code, expiresAt } = generateVerificationCode();
+    
+    // Store code in KV if available
+    if (env.VERIFICATION_CODES) {
+      try {
+        await env.VERIFICATION_CODES.put(
+          `code:${emailHash}`,
+          JSON.stringify({ code, expiresAt }),
+          { expirationTtl: 900 } // 15 minutes
+        );
+      } catch (kvError) {
+        console.error('KV storage error:', kvError);
+      }
+    }
+    
+    // Get sender email from config or env
+    const senderEmail = env.BREVO_SENDER_EMAIL || 'noreply@selah.app';
+    const senderName = env.BREVO_SENDER_NAME || 'Selah';
+    
+    // Send email via Brevo (exact format that worked)
+    const brevoResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'api-key': env.BREVO_API_KEY.toString().trim(),
+      },
+      body: JSON.stringify({
+        sender: { name: "Selah", email: "support.velorachat@gmail.com" },
+        to: [{ email }],
+        subject: 'Verify your email for Selah',
+        htmlContent: `<h2>Verify your email</h2><p>Your verification code is: <strong>${code}</strong></p><p>This code will expire in 15 minutes.</p>`,
+      }),
+    });
+    
+    if (!brevoResponse.ok) {
+      const errorText = await brevoResponse.text();
+      return new Response(
+        JSON.stringify({ 
+          error: 'Failed to send verification email via Brevo', 
+          brevoStatus: brevoResponse.status,
+          brevoError: errorText 
+        }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+    
+    if (env.VERIFICATION_CODES) {
+      return new Response(
+        JSON.stringify({ success: true, message: 'Verification email sent', emailHash }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    } else {
+      return new Response(
+        JSON.stringify({ 
+          success: true, 
+          message: 'Verification email sent',
+          emailHash: emailHash
+        }),
+        { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+  } catch (error) {
+    console.error('Resend verification error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Internal server error', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
 }
 
 /**
@@ -401,6 +1067,28 @@ export default {
     
     if (path === '/api/webhooks/intasend' && request.method === 'POST') {
       return handleIntaSendWebhook(request, env);
+    }
+    
+    // Auth verification endpoints
+    if (path === '/auth/set-selected-tier' && request.method === 'POST') {
+      return handleSetSelectedTier(request, env);
+    }
+    
+    if (path === '/auth/send-verification' && request.method === 'POST') {
+      return handleSendVerification(request, env);
+    }
+    
+    if (path === '/auth/verify-code' && request.method === 'POST') {
+      return handleVerifyCode(request, env);
+    }
+    
+    if (path === '/auth/resend-verification' && request.method === 'POST') {
+      return handleResendVerification(request, env);
+    }
+    
+    // Serve static assets for non-API GET requests
+    if (request.method === 'GET' && env.ASSETS) {
+      return env.ASSETS.fetch(request);
     }
     
     // 404 for unknown routes

@@ -2,9 +2,22 @@ name = "selah-api"
 main = "src/index.js"
 compatibility_date = "2024-01-01"
 
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# KV namespace for verification codes (optional - comment out if not using KV)
+# Run: wrangler kv:namespace create "VERIFICATION_CODES"
+# [[kv_namespaces]]
+# binding = "VERIFICATION_CODES"
+# id = "your-kv-namespace-id"
+
 [vars]
 # Environment variables (non-secret)
-# Add any non-secret config here
+# Brevo sender email (verified in Brevo dashboard)
+BREVO_SENDER_EMAIL = "support.velorachat@gmail.com"
+BREVO_SENDER_NAME = "Selah"
 
 # Secrets (set via: wrangler secret put <NAME>)
 # Required secrets:
@@ -13,4 +26,5 @@ compatibility_date = "2024-01-01"
 # - SUPABASE_SERVICE_ROLE_KEY
 # - SUPABASE_JWT_SECRET
 # - GROQ_API_KEY
-# - LEMON_SQUEEZY_WEBHOOK_SECRET (optional for Phase 1)
+# - INTASEND_WEBHOOK_SECRET
+# - BREVO_API_KEY

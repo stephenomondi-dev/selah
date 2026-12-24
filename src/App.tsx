@@ -11,6 +11,9 @@ import Eternity from './pages/Eternity'
 import ShieldPage from './pages/Shield'
 import Journal from './pages/Journal'
 import Landing from './pages/Landing'
+import Terms from './pages/Terms'
+import Privacy from './pages/Privacy'
+import ContactModal from './components/ContactModal'
 
 const SettingsModal = lazy(() => import('./components/SettingsModal'))
 const ChatModal = lazy(() => import('./components/ChatModal'))
@@ -42,18 +45,50 @@ const AppContent: React.FC = () => {
   const [activeTab, setActiveTab] = useState<Tab>('sanctuary')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
+  const [contactOpen, setContactOpen] = useState(false)
   const [navigateToTab, setNavigateToTab] = useState<Tab | null>(null)
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const [currentPath, setCurrentPath] = useState<string>('')
+
+  // Normalize path (remove /selah prefix for XAMPP)
+  const normalizePath = (path: string): string => {
+    return path.replace(/^\/selah/, '') || '/'
+  }
+
+  // Get current route from hash or pathname
+  const getCurrentRoute = (): string => {
+    if (window.location.hash) {
+      return window.location.hash.replace('#', '')
+    }
+    return normalizePath(window.location.pathname)
+  }
 
   useEffect(() => {
-    // Check authentication status
     const checkAuth = async () => {
       const user = await getCurrentUser()
       setIsAuthenticated(!!user)
       setIsLoading(false)
     }
     checkAuth()
+  }, [])
+
+  // Handle hash and popstate changes
+  useEffect(() => {
+    const handleRouteChange = () => {
+      setCurrentPath(getCurrentRoute())
+    }
+
+    window.addEventListener('hashchange', handleRouteChange)
+    window.addEventListener('popstate', handleRouteChange)
+    
+    // Initial route
+    setCurrentPath(getCurrentRoute())
+
+    return () => {
+      window.removeEventListener('hashchange', handleRouteChange)
+      window.removeEventListener('popstate', handleRouteChange)
+    }
   }, [])
 
   useEffect(() => {
@@ -117,6 +152,15 @@ const AppContent: React.FC = () => {
         <Loader2 size={48} className="animate-spin text-night-gold" />
       </div>
     )
+  }
+
+  // Handle static pages via hash routing
+  if (currentPath === '/terms' || currentPath === '#/terms') {
+    return <Terms />
+  }
+
+  if (currentPath === '/privacy' || currentPath === '#/privacy') {
+    return <Privacy />
   }
 
   // Show landing page if not authenticated
@@ -200,6 +244,7 @@ const AppContent: React.FC = () => {
         }>
           <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
           <ChatModal isOpen={chatOpen} onClose={() => setChatOpen(false)} theme={theme} />
+          <ContactModal isOpen={contactOpen} onClose={() => setContactOpen(false)} theme={theme} />
         </Suspense>
         </div>
       </div>

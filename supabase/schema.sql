@@ -14,21 +14,22 @@ CREATE TABLE public.profiles (
 );
 
 -- Subscription tiers enum
-CREATE TYPE subscription_tier AS ENUM ('free', 'starter', 'pro', 'lifetime');
+CREATE TYPE subscription_tier AS ENUM ('free_trial', 'free', 'starter', 'pro', 'lifetime');
 
 -- Subscriptions table
 CREATE TABLE public.subscriptions (
   id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
   user_id UUID REFERENCES public.profiles(id) ON DELETE CASCADE,
-  tier subscription_tier NOT NULL DEFAULT 'free',
-  status TEXT NOT NULL DEFAULT 'active', -- active, cancelled, past_due
+  tier subscription_tier NOT NULL DEFAULT 'free_trial',
+  status TEXT NOT NULL DEFAULT 'active', -- active, cancelled, past_due, trial_expired
+  trial_ends_at TIMESTAMP WITH TIME ZONE,
   lemon_squeezy_subscription_id TEXT UNIQUE,
   lemon_squeezy_variant_id TEXT,
   renews_at TIMESTAMP WITH TIME ZONE,
   cancelled_at TIMESTAMP WITH TIME ZONE,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-  CONSTRAINT valid_status CHECK (status IN ('active', 'cancelled', 'past_due'))
+  CONSTRAINT valid_status CHECK (status IN ('active', 'cancelled', 'past_due', 'trial_expired'))
 );
 
 -- Credit balances table
@@ -63,6 +64,26 @@ CREATE TABLE public.credit_transactions (
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
+-- Tier feature entitlements
+CREATE TABLE public.tier_features (
+  tier subscription_tier PRIMARY KEY,
+  max_scripture_verses INTEGER NOT NULL DEFAULT 10,
+  max_credits_per_month INTEGER NOT NULL DEFAULT 100,
+  max_credits_per_request INTEGER NOT NULL DEFAULT 50,
+  deep_ai_context BOOLEAN NOT NULL DEFAULT false,
+  export_enabled BOOLEAN NOT NULL DEFAULT false,
+  priority_support BOOLEAN NOT NULL DEFAULT false,
+  streak_tracking BOOLEAN NOT NULL DEFAULT true
+);
+
+-- Insert tier entitlements
+INSERT INTO public.tier_features (tier, max_scripture_verses, max_credits_per_month, max_credits_per_request, deep_ai_context, export_enabled, priority_support, streak_tracking) VALUES
+  ('free_trial', 10, 100, 50, false, false, false, true),
+  ('free', 10, 100, 50, false, false, false, true),
+  ('starter', 999, 1000, 100, false, false, false, true),
+  ('pro', 999, 3500, 200, true, true, true, true),
+  ('lifetime', 999, 1500, 200, true, true, true, true);
+
 -- Indexes for performance
 CREATE INDEX idx_subscriptions_user_id ON public.subscriptions(user_id);
 CREATE INDEX idx_subscriptions_status ON public.subscriptions(status);
@@ -82,13 +103,13 @@ BEGIN
     COALESCE(NEW.raw_user_meta_data->>'full_name', '')
   );
   
-  -- Initialize credit balance with free tier credits
+  -- Initialize credit balance with free trial credits
   INSERT INTO public.credit_balances (user_id, balance)
   VALUES (NEW.id, 100); -- 100 free credits for new users
   
-  -- Initialize free subscription
-  INSERT INTO public.subscriptions (user_id, tier, status)
-  VALUES (NEW.id, 'free', 'active');
+  -- Initialize free trial subscription (3 days)
+  INSERT INTO public.subscriptions (user_id, tier, status, trial_ends_at)
+  VALUES (NEW.id, 'free_trial', 'active', NOW() + INTERVAL '3 days');
   
   RETURN NEW;
 END;
@@ -167,9 +188,11 @@ RETURNS JSON AS $$
 DECLARE
   sub subscription_tier;
   sub_status TEXT;
+  trial_ends_at TIMESTAMP WITH TIME ZONE;
   credit_balance INTEGER;
+  is_trial_expired BOOLEAN;
 BEGIN
-  SELECT tier, status INTO sub, sub_status
+  SELECT tier, status, trial_ends_at INTO sub, sub_status, trial_ends_at
   FROM public.subscriptions
   WHERE user_id = p_user_id AND status = 'active'
   ORDER BY created_at DESC
@@ -179,11 +202,42 @@ BEGIN
   FROM public.credit_balances
   WHERE user_id = p_user_id;
   
+  -- Check if trial is expired
+  is_trial_expired := (sub = 'free_trial'::subscription_tier AND trial_ends_at < NOW());
+  
+  -- If trial expired, return as free tier
+  IF is_trial_expired THEN
+    sub := 'free'::subscription_tier;
+    sub_status := 'trial_expired';
+  END IF;
+  
   RETURN json_build_object(
     'subscription', COALESCE(sub, 'free'::subscription_tier),
     'subscription_status', COALESCE(sub_status, 'active'),
+    'trial_ends_at', trial_ends_at,
     'credit_balance', COALESCE(credit_balance, 0)
   );
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+-- RPC to upgrade subscription
+CREATE OR REPLACE FUNCTION public.upgrade_subscription(
+  p_user_id UUID,
+  p_new_tier subscription_tier
+)
+RETURNS BOOLEAN AS $$
+BEGIN
+  -- Cancel existing active subscription
+  UPDATE public.subscriptions
+  SET status = 'cancelled',
+      cancelled_at = NOW()
+  WHERE user_id = p_user_id AND status = 'active';
+  
+  -- Create new subscription
+  INSERT INTO public.subscriptions (user_id, tier, status)
+  VALUES (p_user_id, p_new_tier, 'active');
+  
+  RETURN TRUE;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
@@ -222,7 +276,14 @@ CREATE POLICY "Users can view own credit transactions"
   ON public.credit_transactions FOR SELECT
   USING (auth.uid() = user_id);
 
+-- Tier features (public config, readable by all authenticated users)
+ALTER TABLE public.tier_features ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Authenticated users can view tier features"
+  ON public.tier_features FOR SELECT
+  USING (auth.role() = 'authenticated');
+
 -- Grant execute permissions on RPC functions to authenticated users
 GRANT EXECUTE ON FUNCTION public.deduct_credits(UUID, INTEGER) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.add_credits(UUID, INTEGER, TEXT, TEXT, TEXT) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_user_status(UUID) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.upgrade_subscription(UUID, subscription_tier) TO authenticated;

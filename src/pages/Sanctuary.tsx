@@ -66,7 +66,7 @@ const ProgressRing: React.FC<{
 }
 
 const Sanctuary: React.FC = () => {
-  const { theme, dailyVitals, incrementPrayerCount, toggleBibleStudy, incrementPurityStreak, getTodayDeedsCount, carouselCards, addCarouselCard, updateCarouselCard, deleteCarouselCard, scriptureMemoryVerses, addScriptureMemoryVerse, updateScriptureMemoryVerse, deleteScriptureMemoryVerse, toggleScriptureMemoryMastery } = useApp()
+  const { theme, dailyVitals, incrementPrayerCount, toggleBibleStudy, incrementPurityStreak, getTodayDeedsCount, carouselCards, addCarouselCard, updateCarouselCard, deleteCarouselCard, scriptureMemoryVerses, addScriptureMemoryVerse, updateScriptureMemoryVerse, deleteScriptureMemoryVerse, toggleScriptureMemoryMastery, checkFeatureAccess } = useApp()
   const { navigateTo } = useNavigation()
   const { showToast } = useToast()
   const [activeCard, setActiveCard] = useState(0)
@@ -140,6 +140,12 @@ const Sanctuary: React.FC = () => {
   }
 
   const handleAddMemoryVerse = () => {
+    const featureCheck = checkFeatureAccess('scripture_verses')
+    if (!featureCheck.allowed) {
+      showToast('error', featureCheck.reason || 'Feature not available')
+      return
+    }
+
     if (newMemoryVerse.reference && newMemoryVerse.text) {
       addScriptureMemoryVerse({
         reference: newMemoryVerse.reference,

@@ -1,6 +1,8 @@
 ﻿import React, { createContext, useContext, useState, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type { AppData, DailyVitals, GoodDeed, RepentanceRecord, PrayerCheckIn, JournalEntry, Reminder, SabbathPrepItem, CleanSlateRecord, NightlyReckoning, CarouselCard, DeedIdea, PrayerRequest, GroqSettings, ChatMessage, ScriptureMemoryVerse, SabbathSettings } from '../types'
+import { getUserStatus, supabase, type UserStatus } from '../lib/supabase'
+import { TIERS, isFeatureAvailable, getRequiredTierForFeature, type TierId } from '../config/tiers'
 
 interface AppContextType extends AppData {
   setDailyVitals: (vitals: DailyVitals) => void
@@ -59,6 +61,10 @@ interface AppContextType extends AppData {
   // Sabbath Settings
   setSabbathSettings: (settings: SabbathSettings) => void
   toggleSabbathMode: () => void
+  // Tier gating
+  userStatus: UserStatus | null
+  checkFeatureAccess: (feature: 'scripture_verses' | 'export' | 'deep_ai' | 'priority_support') => { allowed: boolean; reason?: string; requiredTier?: TierId }
+  checkTrialExpired: () => boolean
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined)
@@ -161,6 +167,7 @@ const generateId = (): string => `${Date.now()}-${Math.random().toString(36).sub
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [data, setData] = useState<AppData>(createInitialState())
   const [isLoaded, setIsLoaded] = useState(false)
+  const [userStatus, setUserStatus] = useState<UserStatus | null>(null)
 
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY)
@@ -486,6 +493,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }
 
   const exportData = (): string => {
+    // Check if user has export access
+    if (userStatus) {
+      const tier = userStatus.subscription
+      if (tier === 'free_trial' || tier === 'free' || tier === 'starter') {
+        throw new Error('Export feature requires Pro or Lifetime tier. Upgrade to export your data.')
+      }
+    }
     return JSON.stringify(data, null, 2)
   }
 
@@ -519,7 +533,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         carouselCards: Array.isArray(parsed.carouselCards) ? parsed.carouselCards : defaultState.carouselCards,
         deedIdeas: Array.isArray(parsed.deedIdeas) ? parsed.deedIdeas : defaultState.deedIdeas,
         prayerRequests: Array.isArray(parsed.prayerRequests) ? parsed.prayerRequests : defaultState.prayerRequests,
-        groqSettings: parsed.groqSettings && typeof parsed.groqSettings === 'object' ? parsed.groqSettings : defaultState.groqSettings,
+        groqSettings: parsed.groqSettings && typeof parsed.groqSettings === 'object' ? { model: parsed.groqSettings.model || defaultState.groqSettings.model } : defaultState.groqSettings,
         chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory : defaultState.chatHistory,
         scriptureMemoryVerses: Array.isArray(parsed.scriptureMemoryVerses) ? parsed.scriptureMemoryVerses : defaultState.scriptureMemoryVerses,
         sabbathSettings: parsed.sabbathSettings && typeof parsed.sabbathSettings === 'object' ? parsed.sabbathSettings : defaultState.sabbathSettings,
@@ -720,6 +734,90 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }))
   }
 
+  // Tier gating functions
+  const checkFeatureAccess = (feature: 'scripture_verses' | 'export' | 'deep_ai' | 'priority_support') => {
+    if (!userStatus) {
+      return { allowed: true, reason: 'User not authenticated' }
+    }
+
+    // Map Supabase tier to TierId
+    const tierMap: Record<string, TierId> = {
+      'free_trial': 'trial',
+      'free': 'trial',
+      'starter': 'starter',
+      'pro': 'pro',
+      'lifetime': 'lifetime',
+    }
+    const tier = tierMap[userStatus.subscription] || 'trial'
+    const isTrialExpired = userStatus.subscription_status === 'trial_expired'
+
+    // Map feature names to tier config feature names
+    const featureMap: Record<typeof feature, Parameters<typeof isFeatureAvailable>[1]> = {
+      'scripture_verses': 'unlimited_verses',
+      'export': 'export',
+      'deep_ai': 'deep_ai',
+      'priority_support': 'priority_support',
+    }
+
+    const configFeature = featureMap[feature]
+
+    // Special handling for scripture verses limit
+    if (feature === 'scripture_verses') {
+      const tierConfig = TIERS[tier]
+      if (tierConfig.maxScriptureVerses !== 'unlimited') {
+        if (data.scriptureMemoryVerses?.length >= tierConfig.maxScriptureVerses) {
+          const requiredTier = getRequiredTierForFeature('unlimited_verses')
+          return { 
+            allowed: false, 
+            reason: isTrialExpired 
+              ? `Your 3-day trial has ended. Upgrade to ${TIERS[requiredTier].displayName} for unlimited scripture memory.`
+              : `Free tier limited to ${tierConfig.maxScriptureVerses} scripture verses. Upgrade to ${TIERS[requiredTier].displayName} for unlimited memory.`,
+            requiredTier,
+          }
+        }
+      }
+      return { allowed: true }
+    }
+
+    // Use tier config for other features
+    if (!isFeatureAvailable(tier, configFeature)) {
+      const requiredTier = getRequiredTierForFeature(configFeature as any)
+      return { 
+        allowed: false, 
+        reason: `${feature.replace('_', ' ').toUpperCase()} feature requires ${TIERS[requiredTier].displayName} tier.`,
+        requiredTier,
+      }
+    }
+
+    return { allowed: true }
+  }
+
+  const checkTrialExpired = () => {
+    return userStatus?.subscription_status === 'trial_expired'
+  }
+
+  // Fetch user status from Supabase
+  useEffect(() => {
+    const fetchUserStatus = async () => {
+      try {
+        const { data: { user } } = await supabase.auth.getUser()
+        if (user) {
+          // Check if email is verified
+          if (!user.email_confirmed_at) {
+            // Don't fetch status if email not verified
+            setUserStatus(null)
+            return
+          }
+          const status = await getUserStatus(user.id)
+          setUserStatus(status)
+        }
+      } catch (error) {
+        console.error('Failed to fetch user status:', error)
+      }
+    }
+    fetchUserStatus()
+  }, [])
+
   const value: AppContextType = {
     ...data,
     setDailyVitals,
@@ -775,6 +873,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     toggleScriptureMemoryMastery,
     setSabbathSettings,
     toggleSabbathMode,
+    userStatus,
+    checkFeatureAccess,
+    checkTrialExpired,
   }
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>

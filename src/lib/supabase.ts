@@ -16,8 +16,9 @@ export type User = {
 }
 
 export type UserStatus = {
-  subscription: 'free' | 'starter' | 'pro' | 'lifetime'
+  subscription: 'free_trial' | 'free' | 'starter' | 'pro' | 'lifetime'
   subscription_status: string
+  trial_ends_at?: string
   credit_balance: number
 }
 

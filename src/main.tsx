@@ -5,7 +5,10 @@ import App from './App.tsx'
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').then(
+    // Always register service worker from the app origin
+    navigator.serviceWorker.register('/sw.js', {
+      scope: '/'
+    }).then(
       (registration) => {
         console.log('Service Worker registered: ', registration)
       },
