@@ -18,6 +18,8 @@ not_found_handling = "single-page-application"
 # Brevo sender email (verified in Brevo dashboard)
 BREVO_SENDER_EMAIL = "support.velorachat@gmail.com"
 BREVO_SENDER_NAME = "Selah"
+# Groq model (optional - defaults to openai/gpt-oss-120b)
+GROQ_MODEL = "openai/gpt-oss-120b"
 
 # Secrets (set via: wrangler secret put <NAME>)
 # Required secrets:

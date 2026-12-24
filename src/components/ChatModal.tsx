@@ -394,7 +394,7 @@ Response format:
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {chatHistory.length === 0 && !isLoading && (
             <div className="text-center py-8">
-              <div className={`text-4xl mb-4 ${goldColor}`}>ðŸ™</div>
+              <div className={`text-4xl mb-4 ${goldColor}`}>🙏</div>
               <p className={`text-sm ${mutedColor} mb-2`}>Ask Selah any Bible, SDA, or devotional question</p>
             </div>
           )}

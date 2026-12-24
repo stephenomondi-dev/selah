@@ -149,7 +149,7 @@ const createInitialState = (): AppData => {
     carouselCards: defaultCarouselCards,
     deedIdeas: defaultDeedIdeas,
     prayerRequests: [],
-    groqSettings: { model: 'llama-3.3-70b-versatile' },
+    groqSettings: { model: 'openai/gpt-oss-120b' },
     chatHistory: [],
     scriptureMemoryVerses: [],
     sabbathSettings: {
