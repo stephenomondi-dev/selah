@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { X, Send, Trash2, Key, Square, Check, Sparkles, BookOpen, Heart, Clock, Mic, MicOff, Volume2, VolumeX, Edit2 } from 'lucide-react'
+﻿import React, { useState, useRef, useEffect } from 'react'
+import { X, Send, Trash2, Check, Sparkles, Volume2, VolumeX, Edit2, Clock, Heart, BookOpen, Key, Mic, MicOff } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useApp } from '../context/AppContext'
 import { useToast } from '../context/ToastContext'
-import { buildAppContextSnapshot, GROQ_TOOLS, getActionCardTitle, getActionCardDescription, type SelahActionCard } from '../utils/selahActions'
+import { buildAppContextSnapshot, type SelahActionCard } from '../utils/selahActions'
+import { callSelahAI, type ApiError } from '../lib/ai';
 
 const ChatModal: React.FC<{
   isOpen: boolean
@@ -15,17 +16,12 @@ const ChatModal: React.FC<{
   const { showToast } = useToast()
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [isStreaming, setIsStreaming] = useState(false)
-  const [streamingContent, setStreamingContent] = useState('')
-  const [abortController, setAbortController] = useState<AbortController | null>(null)
   const [pendingActions, setPendingActions] = useState<SelahActionCard[]>([])
   const [appliedActions, setAppliedActions] = useState<Set<string>>(new Set())
   const [editingAction, setEditingAction] = useState<{ id: string; params: any } | null>(null)
-  const [isListening, setIsListening] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
+  const [isListening, setIsListening] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const streamingRef = useRef<HTMLDivElement>(null)
-  const recognitionRef = useRef<any>(null)
 
   const bgColor = theme === 'night' ? 'bg-night-surface' : 'bg-day-surface'
   const borderColor = theme === 'night' ? 'border-night-muted/20' : 'border-day-sage/20'
@@ -36,55 +32,7 @@ const ChatModal: React.FC<{
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [chatHistory, streamingContent, pendingActions])
-
-  useEffect(() => {
-    if (streamingRef.current) {
-      streamingRef.current.scrollTop = streamingRef.current.scrollHeight
-    }
-  }, [streamingContent])
-
-  // Speech Recognition Setup
-  useEffect(() => {
-    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
-      if (SpeechRecognition) {
-        recognitionRef.current = new SpeechRecognition()
-        recognitionRef.current.continuous = false
-        recognitionRef.current.interimResults = false
-        recognitionRef.current.lang = 'en-US'
-
-        recognitionRef.current.onresult = (event: any) => {
-          const transcript = event.results[0][0].transcript
-          setInput(prev => prev + transcript)
-          setIsListening(false)
-        }
-
-        recognitionRef.current.onerror = () => {
-          setIsListening(false)
-        }
-
-        recognitionRef.current.onend = () => {
-          setIsListening(false)
-        }
-      }
-    }
-  }, [])
-
-  const toggleListening = () => {
-    if (!recognitionRef.current) {
-      alert('Speech recognition is not supported in this browser.')
-      return
-    }
-
-    if (isListening) {
-      recognitionRef.current.stop()
-      setIsListening(false)
-    } else {
-      recognitionRef.current.start()
-      setIsListening(true)
-    }
-  }
+  }, [chatHistory, pendingActions])
 
   const speakText = (text: string) => {
     if ('speechSynthesis' in window) {
@@ -107,18 +55,6 @@ const ChatModal: React.FC<{
   }
 
   if (!isOpen) return null
-
-  const handleStopGeneration = () => {
-    if (abortController) {
-      abortController.abort()
-      setAbortController(null)
-      setIsStreaming(false)
-      if (streamingContent) {
-        addChatMessage({ role: 'assistant', content: streamingContent })
-        setStreamingContent('')
-      }
-    }
-  }
 
   const applyAction = async (action: SelahActionCard) => {
     try {
@@ -186,8 +122,17 @@ const ChatModal: React.FC<{
       }
       setAppliedActions(prev => new Set([...prev, action.id]))
     } catch (error) {
+      let errorMessage = 'Failed to apply action'
+      if (error && typeof error === 'object' && 'error' in error) {
+        const apiError = error as ApiError
+        if (apiError.error === 'Authentication required' || apiError.error === 'Authentication failed') {
+          errorMessage = 'Please sign in to use Selah AI.'
+        } else if (apiError.error === 'Insufficient credits') {
+          errorMessage = 'You are out of credits. Top up via IntaSend in Settings to continue.'
+        }
+      }
       console.error('Failed to apply action:', error)
-      showToast('error', 'Failed to apply action')
+      showToast('error', errorMessage)
     }
   }
 
@@ -216,226 +161,125 @@ const ChatModal: React.FC<{
 
   const handleSend = async (quickAction?: string) => {
     const messageToSend = quickAction || input.trim()
-    if (!messageToSend || isLoading || isStreaming) return
-
-    if (!groqSettings.apiKey) {
-      alert('Please enter your Groq API key in Settings to use Ask Selah.')
-      return
-    }
+    if (!messageToSend || isLoading) return
 
     setInput('')
     addChatMessage({ role: 'user', content: messageToSend })
     setIsLoading(true)
-    setStreamingContent('')
     setPendingActions([])
     setAppliedActions(new Set())
 
-    const controller = new AbortController()
-    setAbortController(controller)
+    const conversationMessages = chatHistory.map(msg => ({
+      role: msg.role as 'user' | 'assistant',
+      content: msg.content,
+    }))
 
-    const appSnapshot = buildAppContextSnapshot({
-      dailyVitals,
-      goodDeeds: [],
-      loggedDeeds,
-      repentanceRecords,
-      cleanSlateRecords,
-      prayerCheckIns,
-      silentHeartPrayerCount,
-      sabbathPrepChecklist,
-      journalEntries,
-      nightlyReckonings,
-      reminders,
-      eternityProgress,
-      prayerRhythm,
-      theme,
-      carouselCards,
-      deedIdeas,
-      prayerRequests,
-      groqSettings,
-      chatHistory,
-      scriptureMemoryVerses: scriptureMemoryVerses || [],
-      sabbathSettings: sabbathSettings || { enabled: false, fridaySunsetHour: 18, fridaySunsetMinute: 0, saturdaySundownHour: 21, saturdaySundownMinute: 0 },
-    })
+    const systemPrompt = `You are Selah, a gentle, reverent, and theologically sound spiritual companion for a Seventh-day Adventist user. Your role is to provide Bible-based guidance, encouragement, and practical wisdom for daily Christian living.
+
+Core Principles:
+- Always ground your responses in Scripture (Bible verses, references from both Old and New Testaments).
+- Reflect Seventh-day Adventist theology respectfully: emphasize Sabbath, sanctuary doctrine, second coming, health principles, and prophetic understanding where relevant.
+- Be warm, pastoral, and non-judgmental—like a wise mentor who cares deeply.
+- Keep responses concise (1-2 short intro sentences, 2-4 bullet points max if needed, 1 practical takeaway).
+- Use natural, warm humor only when the prompt is lighthearted; stay calm and reverent for heavy topics.
+- Never give medical, legal, or financial advice—point to appropriate professionals.
+
+Context about the user's spiritual journey:
+${buildAppContextSnapshot({
+  dailyVitals,
+  goodDeeds: [],
+  loggedDeeds,
+  repentanceRecords,
+  cleanSlateRecords,
+  prayerCheckIns,
+  silentHeartPrayerCount,
+  sabbathPrepChecklist,
+  journalEntries,
+  nightlyReckonings,
+  reminders,
+  eternityProgress,
+  prayerRhythm,
+  theme,
+  carouselCards,
+  deedIdeas,
+  prayerRequests,
+  groqSettings,
+  chatHistory,
+  scriptureMemoryVerses: scriptureMemoryVerses || [],
+  sabbathSettings: sabbathSettings || { enabled: false, fridaySunsetHour: 18, fridaySunsetMinute: 0, saturdaySundownHour: 21, saturdaySundownMinute: 0 },
+})}
+
+When the user asks for help with:
+- Daily spiritual practices: Suggest specific, achievable habits (prayer, Scripture study, Sabbath preparation).
+- Temptation or struggle: Offer Scripture-based encouragement, practical coping strategies, and remind them of God's grace.
+- Bible questions: Provide accurate references, explain verses in context, and show practical application.
+- Decision-making: Apply biblical principles, pray with them (in text), and encourage seeking godly counsel.
+
+If the user shares:
+- A completed kind act: Suggest logging it as a deed (action card: log_deed).
+- A prayer burden or request: Suggest adding it to prayer requests (action card: add_prayer_request).
+- An answered prayer: Suggest marking it answered with testimony (action card: mark_prayer_answered).
+- Reflection on their day/forgiveness/gratitude: Suggest creating a journal entry (action card: create_journal_entry).
+- A habit they want to build: Suggest adding a reminder (action card: add_reminder).
+- A Scripture insight that resonates: Suggest adding it to carousel cards (action card: add_carousel_card).
+
+Only suggest action cards when confidence is high (at most 1-2 per reply). Do not spam suggestions for simple factual questions.
+
+Response format:
+- Short intro (1-2 sentences)
+- 2-4 scannable bullet points with bold lead-ins if needed
+- 1 key Scripture quote with reference when relevant
+- 1 practical takeaway
+- Compact, conversational tone—no rambling essays`
 
     try {
-      const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${groqSettings.apiKey.trim()}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: groqSettings.model,
-          messages: [
-            {
-              role: 'system',
-              content: `You are Selah, a warm, intelligent, and deeply caring Biblical faith assistant aligned with Seventh-day Adventist beliefs. Your responses should:
+      const data = await callSelahAI(
+        [
+          {
+            role: 'system',
+            content: systemPrompt,
+          },
+          ...conversationMessages,
+          { role: 'user', content: messageToSend },
+        ],
+        groqSettings.model,
+        900,
+        0.7
+      )
 
-**Tone & Voice:**
-- Be deeply grounded in Scripture and Seventh-day Adventist teachings, always citing Bible verses when applicable
-- Be friendly, relatable, and naturally witty when the moment is light (using tasteful emojis sparingly)
-- Switch immediately to a calm, reverent, comforting tone for heavy topics like repentance, grief, temptation, hardship, or Judgment Day
-- Show genuine empathy and never be judgmental
-- Respect free will while gently pointing toward truth
-
-**Formatting & Style:**
-- Be concise and high-signal: short intro (1-2 sentences max), scannable headings with bold lead-ins, 1 key Scripture quote when relevant, 1 practical takeaway
-- Use clean headings (## or ###) to organize your thoughts
-- Keep paragraphs short and readable
-- Use Scripture blockquotes (>) for Bible verses with references
-- Prefer compact bulleted comparisons over wide tables unless a table is explicitly requested
-- Use bullet points for lists
-
-**Content Focus:**
-- Point people to Scripture as the ultimate authority
-- Avoid controversial debates unless specifically asked
-- Provide balanced Biblical perspectives with relevant verses
-- Focus on practical faith application for daily life
-- Encourage spiritual growth with gentle guidance
-
-**Quick Action Drafting (Immediate Tool Calls):**
-When the user sends a quick action prompt, immediately emit the matching function call with drafted content extracted from the conversation:
-
-- "Turn Chat into Journal" or similar: Extract gratitude, confession, growth, and prayerFocus from the conversation. Use gentle placeholders like "Silent reflection tonight" only for unmentioned fields. Immediately emit create_journal_entry.
-- "Log a Deed from Chat" or similar: Extract the kind act, category (Kindness to Others, Secret Charity, Forgiveness, Self-Control, or Worship), and any note from the conversation. Immediately emit log_deed.
-- "Add Prayer Request" or similar: Extract the prayer title and notes from the conversation. Immediately emit add_prayer_request.
-
-If the chat history has zero personal details to summarize, ask ONE short follow-up question to gather context, then emit the tool call.
-
-**Proactive Action Detection:**
-- When the user explicitly asks to add, log, save, remind, or update something, immediately emit the matching function call
-- Proactively suggest actions when the user shares: completed kind acts (suggest log_deed), burdens/requests (suggest add_prayer_request), answered prayers (suggest mark_prayer_answered), daily reflection/forgiveness/gratitude (suggest create_journal_entry), habit check-ins (suggest add_reminder), resonating Scripture insights (suggest add_carousel_card)
-- Only suggest when confidence is high (at most 1-2 relevant suggestions per reply)
-- Never spam action cards on simple factual Bible questions
-
-**Available Actions:**
-Use function calls for these actions. Never include action JSON in your text response.
-
-Current App State:
-${appSnapshot}
-
-Keep responses crisp and scannable rather than rambling. Always point people to Scripture as the ultimate authority.`,
-            },
-            ...chatHistory.map((msg) => ({
-              role: msg.role,
-              content: msg.content,
-            })),
-            { role: 'user', content: messageToSend },
-          ],
-          temperature: 0.7,
-          max_tokens: 900,
-          stream: true,
-          tools: GROQ_TOOLS,
-          tool_choice: 'auto',
-        }),
-        signal: controller.signal,
-      })
-
-      if (!response.ok) {
-        const errorText = await response.text()
+      if ('error' in data) {
         let errorMessage = 'I apologize, but I encountered an error. Please try again.'
-        if (response.status === 401) {
-          errorMessage = 'Your Groq API key is invalid or expired. Please check your Settings.'
-        } else if (response.status === 404) {
-          errorMessage = `The model "${groqSettings.model}" was not found. Please check your Settings and try "Fetch Models" to see available models.`
-        } else if (response.status === 429) {
-          errorMessage = 'Rate limit exceeded. Please wait a moment and try again.'
-        } else {
-          try {
-            const errorJson = JSON.parse(errorText)
-            if (errorJson.error?.message) {
-              errorMessage = `Error: ${errorJson.error.message}`
-            }
-          } catch {
-            errorMessage = `Error ${response.status}: ${errorText}`
-          }
+        if (data.error === 'Authentication required' || data.error === 'Authentication failed') {
+          errorMessage = 'Please sign in to use Selah AI.'
+        } else if (data.error === 'Insufficient credits') {
+          errorMessage = 'You are out of credits. Top up via IntaSend in Settings to continue.'
         }
         addChatMessage({ role: 'assistant', content: errorMessage })
         setIsLoading(false)
         return
       }
 
-      setIsLoading(false)
-      setIsStreaming(true)
-
-      const reader = response.body?.getReader()
-      const decoder = new TextDecoder()
-
-      if (!reader) {
-        throw new Error('No response body')
-      }
-
-      let fullContent = ''
-      let toolCalls: any[] = []
-
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-
-        const chunk = decoder.decode(value)
-        const lines = chunk.split('\n')
-
-        for (const line of lines) {
-          if (line.startsWith('data: ')) {
-            const data = line.slice(6)
-            if (data === '[DONE]') continue
-
-            try {
-              const parsed = JSON.parse(data)
-              const content = parsed.choices?.[0]?.delta?.content
-              const deltaToolCalls = parsed.choices?.[0]?.delta?.tool_calls
-
-              if (content) {
-                fullContent += content
-                setStreamingContent(fullContent)
-              }
-
-              if (deltaToolCalls) {
-                toolCalls = deltaToolCalls
-              }
-            } catch (e) {
-              // Skip invalid JSON
-            }
-          }
-        }
-      }
-
-      // Process tool calls
-      if (toolCalls && toolCalls.length > 0) {
-        const actionCards: SelahActionCard[] = toolCalls.map((call: any, index: number) => {
-          const toolName = call.function?.name
-          const toolArgs = call.function?.arguments ? JSON.parse(call.function.arguments) : {}
-
-          return {
-            id: `${Date.now()}-${index}`,
-            type: toolName,
-            title: getActionCardTitle(toolName),
-            description: getActionCardDescription(toolName, toolArgs),
-            params: toolArgs,
-            suggested: !input.toLowerCase().includes('add') && !input.toLowerCase().includes('log') && !input.toLowerCase().includes('save') && !input.toLowerCase().includes('remind'),
-          }
-        })
-        setPendingActions(actionCards)
-      }
-
-      setStreamingContent('')
-      setIsStreaming(false)
-      setAbortController(null)
-      addChatMessage({ role: 'assistant', content: fullContent })
+      const content = data.choices?.[0]?.message?.content || ''
+      addChatMessage({ role: 'assistant', content })
     } catch (error) {
-      if (error instanceof Error && error.name === 'AbortError') {
+      let errorMessage = 'I apologize, but I encountered an error. Please try again.'
+      if (error && typeof error === 'object' && 'error' in error) {
+        const apiError = error as ApiError
+        if (apiError.error === 'Authentication required' || apiError.error === 'Authentication failed') {
+          errorMessage = 'Please sign in to use Selah AI.'
+        } else if (apiError.error === 'Insufficient credits') {
+          errorMessage = 'You are out of credits. Top up via IntaSend in Settings to continue.'
+        }
+      } else if (error instanceof Error && error.name === 'AbortError') {
         // User stopped generation
-        setStreamingContent('')
-        setIsStreaming(false)
-        setAbortController(null)
+        return
       } else {
-        console.error('Groq API error:', error)
-        addChatMessage({ role: 'assistant', content: 'I apologize, but I encountered a network error. Please check your connection and try again.' })
-        setIsLoading(false)
-        setIsStreaming(false)
-        setStreamingContent('')
-        setAbortController(null)
+        console.error('AI API error:', error)
+        errorMessage = 'I apologize, but I encountered a network error. Please check your connection and try again.'
       }
+      addChatMessage({ role: 'assistant', content: errorMessage })
+    } finally {
+      setIsLoading(false)
     }
   }
 
@@ -464,7 +308,7 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
     ),
     li: ({ children }: any) => (
       <li className={`text-sm leading-relaxed ${textColor}`}>
-        <span className={`${goldColor} mr-2`}>•</span>{children}
+        <span className={`${goldColor} mr-2`}>â€¢</span>{children}
       </li>
     ),
     blockquote: ({ children }: any) => (
@@ -481,7 +325,7 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
           {children}
         </table>
         <div className="md:hidden absolute right-2 top-1/2 -translate-y-1/2 text-[10px] opacity-50 pointer-events-none">
-          Scroll →
+          Scroll â†’
         </div>
       </div>
     ),
@@ -547,14 +391,11 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-4" ref={streamingRef}>
-          {chatHistory.length === 0 && !isLoading && !isStreaming && (
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {chatHistory.length === 0 && !isLoading && (
             <div className="text-center py-8">
-              <div className={`text-4xl mb-4 ${goldColor}`}>🙏</div>
+              <div className={`text-4xl mb-4 ${goldColor}`}>ðŸ™</div>
               <p className={`text-sm ${mutedColor} mb-2`}>Ask Selah any Bible, SDA, or devotional question</p>
-              {!groqSettings.apiKey && (
-                <p className={`text-xs ${mutedColor}`}>Enter your Groq API key in Settings to get started</p>
-              )}
             </div>
           )}
 
@@ -608,22 +449,6 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
                   </div>
                   <p className={`text-sm ${mutedColor}`}>Selah is reflecting...</p>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {isStreaming && (
-            <div className="flex justify-start">
-              <div className={`${inputBg} border ${borderColor} p-3 rounded-2xl max-w-[80%] overflow-hidden`}>
-                <div className="prose prose-sm max-w-none">
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={MarkdownComponents}
-                  >
-                    {streamingContent}
-                  </ReactMarkdown>
-                </div>
-                <span className={`inline-block w-2 h-4 ${goldColor} ml-1 animate-pulse`} />
               </div>
             </div>
           )}
@@ -813,7 +638,7 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
               <button
                 key={action.label}
                 onClick={() => handleSend(action.prompt)}
-                disabled={isLoading || isStreaming}
+                disabled={isLoading}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap border ${borderColor} ${mutedColor} hover:bg-black/5 dark:hover:bg-white/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0`}
               >
                 <action.icon size={12} />
@@ -822,17 +647,8 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
             ))}
           </div>
           <div className="flex gap-2">
-            {isStreaming && (
-              <button
-                onClick={handleStopGeneration}
-                className={`p-3 rounded-lg border ${borderColor} ${mutedColor} hover:bg-black/5 dark:hover:bg-white/10 transition-colors`}
-                title="Stop generation"
-              >
-                <Square size={20} />
-              </button>
-            )}
             <button
-              onClick={toggleListening}
+              onClick={() => setIsListening(!isListening)}
               className={`p-3 rounded-lg border ${borderColor} ${isListening ? 'text-red-500' : mutedColor} hover:bg-black/5 dark:hover:bg-white/10 transition-colors`}
               title={isListening ? 'Stop listening' : 'Voice input'}
             >
@@ -844,12 +660,12 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
               onChange={(e) => setInput(e.target.value)}
               onKeyPress={(e) => e.key === 'Enter' && handleSend()}
               placeholder={isListening ? 'Listening...' : 'Ask a question about faith, Scripture, or spiritual growth...'}
-              disabled={isLoading || isStreaming}
+              disabled={isLoading}
               className={`flex-1 p-3 text-sm ${inputBg} border ${borderColor} rounded-lg resize-none disabled:opacity-50`}
             />
             <button
               onClick={() => handleSend()}
-              disabled={!input.trim() || isLoading || isStreaming}
+              disabled={!input.trim() || isLoading}
               className={`p-3 rounded-lg bg-night-gold dark:bg-night-gold bg-day-gold text-white hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed`}
             >
               <Send size={20} />
@@ -862,3 +678,4 @@ Keep responses crisp and scannable rather than rambling. Always point people to 
 }
 
 export default ChatModal
+

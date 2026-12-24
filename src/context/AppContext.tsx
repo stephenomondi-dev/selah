@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
+﻿import React, { createContext, useContext, useState, useEffect } from 'react'
 import type { ReactNode } from 'react'
 import type { AppData, DailyVitals, GoodDeed, RepentanceRecord, PrayerCheckIn, JournalEntry, Reminder, SabbathPrepItem, CleanSlateRecord, NightlyReckoning, CarouselCard, DeedIdea, PrayerRequest, GroqSettings, ChatMessage, ScriptureMemoryVerse, SabbathSettings } from '../types'
 
@@ -143,7 +143,7 @@ const createInitialState = (): AppData => {
     carouselCards: defaultCarouselCards,
     deedIdeas: defaultDeedIdeas,
     prayerRequests: [],
-    groqSettings: { apiKey: '', model: 'openai/gpt-oss-20b' },
+    groqSettings: { model: 'llama-3.3-70b-versatile' },
     chatHistory: [],
     scriptureMemoryVerses: [],
     sabbathSettings: {
@@ -194,14 +194,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           carouselCards: parsed.carouselCards ?? defaultState.carouselCards,
           deedIdeas: parsed.deedIdeas ?? defaultState.deedIdeas,
           prayerRequests: parsed.prayerRequests ?? defaultState.prayerRequests,
-          groqSettings: (() => {
-            const settings = parsed.groqSettings ?? defaultState.groqSettings
-            const deprecatedModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
-            if (deprecatedModels.includes(settings.model)) {
-              return { ...settings, model: 'openai/gpt-oss-20b' }
-            }
-            return settings
-          })(),
+          groqSettings: parsed.groqSettings ?? defaultState.groqSettings,
           chatHistory: parsed.chatHistory ?? defaultState.chatHistory,
           scriptureMemoryVerses: parsed.scriptureMemoryVerses ?? defaultState.scriptureMemoryVerses,
           sabbathSettings: parsed.sabbathSettings ?? defaultState.sabbathSettings,
@@ -526,14 +519,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         carouselCards: Array.isArray(parsed.carouselCards) ? parsed.carouselCards : defaultState.carouselCards,
         deedIdeas: Array.isArray(parsed.deedIdeas) ? parsed.deedIdeas : defaultState.deedIdeas,
         prayerRequests: Array.isArray(parsed.prayerRequests) ? parsed.prayerRequests : defaultState.prayerRequests,
-        groqSettings: (() => {
-          const settings = parsed.groqSettings && typeof parsed.groqSettings === 'object' ? parsed.groqSettings : defaultState.groqSettings
-          const deprecatedModels = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768']
-          if (deprecatedModels.includes(settings.model)) {
-            return { ...settings, model: 'openai/gpt-oss-20b' }
-          }
-          return settings
-        })(),
+        groqSettings: parsed.groqSettings && typeof parsed.groqSettings === 'object' ? parsed.groqSettings : defaultState.groqSettings,
         chatHistory: Array.isArray(parsed.chatHistory) ? parsed.chatHistory : defaultState.chatHistory,
         scriptureMemoryVerses: Array.isArray(parsed.scriptureMemoryVerses) ? parsed.scriptureMemoryVerses : defaultState.scriptureMemoryVerses,
         sabbathSettings: parsed.sabbathSettings && typeof parsed.sabbathSettings === 'object' ? parsed.sabbathSettings : defaultState.sabbathSettings,
@@ -801,3 +787,4 @@ export const useApp = (): AppContextType => {
   }
   return context
 }
+

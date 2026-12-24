@@ -1,0 +1,16 @@
+name = "selah-api"
+main = "src/index.js"
+compatibility_date = "2024-01-01"
+
+[vars]
+# Environment variables (non-secret)
+# Add any non-secret config here
+
+# Secrets (set via: wrangler secret put <NAME>)
+# Required secrets:
+# - SUPABASE_URL
+# - SUPABASE_ANON_KEY
+# - SUPABASE_SERVICE_ROLE_KEY
+# - SUPABASE_JWT_SECRET
+# - GROQ_API_KEY
+# - LEMON_SQUEEZY_WEBHOOK_SECRET (optional for Phase 1)

@@ -1,4 +1,4 @@
-export interface DailyVitals {
+﻿export interface DailyVitals {
   prayerCount: number
   bibleStudy: boolean
   goodDeedsCount: number
@@ -86,7 +86,6 @@ export interface PrayerRequest {
 }
 
 export interface GroqSettings {
-  apiKey: string
   model: string
 }
 
@@ -155,3 +154,4 @@ export interface SabbathSettings {
   saturdaySundownHour: number
   saturdaySundownMinute: number
 }
+

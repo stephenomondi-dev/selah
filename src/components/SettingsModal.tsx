@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react'
-import { X, Download, Upload, Trash2, RotateCcw, Key, Database, Sparkles, AlertTriangle, RefreshCw, Calendar, Bell, Loader2, Check } from 'lucide-react'
+﻿import React, { useState, useRef, useEffect } from 'react'
+import { X, Download, Upload, Trash2, RotateCcw, Database, Sparkles, AlertTriangle, Calendar, Bell, Loader2, Check, CreditCard } from 'lucide-react'
 import { useApp } from '../context/AppContext'
+import { supabase } from '../lib/supabase';
 import ConfirmModal from './ConfirmModal'
 
 interface SettingsModalProps {
@@ -13,13 +14,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const [importText, setImportText] = useState('')
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const [apiKey, setApiKey] = useState(groqSettings.apiKey)
   const [model, setModel] = useState(groqSettings.model)
   const [showConfirm, setShowConfirm] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'clear' | 'reset' | null>(null)
   const [activeTab, setActiveTab] = useState<'backup' | 'ai' | 'sabbath' | 'danger'>('backup')
-  const [availableModels, setAvailableModels] = useState<string[]>([])
-  const [isFetchingModels, setIsFetchingModels] = useState(false)
   const [sabbathEnabled, setSabbathEnabled] = useState(sabbathSettings?.enabled || false)
   const [fridayHour, setFridayHour] = useState(sabbathSettings?.fridaySunsetHour || 18)
   const [fridayMinute, setFridayMinute] = useState(sabbathSettings?.fridaySunsetMinute || 0)
@@ -28,13 +26,12 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const [isExporting, setIsExporting] = useState(false)
   const [isImporting, setIsImporting] = useState(false)
   const [isSavingGroq, setIsSavingGroq] = useState(false)
-  const [isClearingGroq, setIsClearingGroq] = useState(false)
   const [isSavingSabbath, setIsSavingSabbath] = useState(false)
   const [exported, setExported] = useState(false)
   const [imported, setImported] = useState(false)
   const [savedGroq, setSavedGroq] = useState(false)
-  const [clearedGroq, setClearedGroq] = useState(false)
   const [savedSabbath, setSavedSabbath] = useState(false)
+  const [isStartingCheckout, setIsStartingCheckout] = useState(false)
 
   const hasUnsavedSabbathChanges = sabbathEnabled !== (sabbathSettings?.enabled || false) ||
     fridayHour !== (sabbathSettings?.fridaySunsetHour || 18) ||
@@ -49,9 +46,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const inputBg = theme === 'night' ? 'bg-night-bg' : 'bg-day-bg'
   const goldColor = theme === 'night' ? 'text-night-gold' : 'text-day-gold'
 
-  useEffect(() => {
-    setApiKey(groqSettings.apiKey)
-    setModel(groqSettings.model)
+  useEffect(() => {    setModel(groqSettings.model)
     setSabbathEnabled(sabbathSettings?.enabled || false)
     setFridayHour(sabbathSettings?.fridaySunsetHour || 18)
     setFridayMinute(sabbathSettings?.fridaySunsetMinute || 0)
@@ -135,21 +130,10 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const handleSaveGroqSettings = () => {
     setIsSavingGroq(true)
     setTimeout(() => {
-      setGroqSettings({ apiKey, model })
+      setGroqSettings({ model })
       setIsSavingGroq(false)
       setSavedGroq(true)
       setTimeout(() => setSavedGroq(false), 1800)
-    }, 500)
-  }
-
-  const handleClearGroqSettings = () => {
-    setIsClearingGroq(true)
-    setTimeout(() => {
-      setApiKey('')
-      setGroqSettings({ apiKey: '', model: 'openai/gpt-oss-20b' })
-      setIsClearingGroq(false)
-      setClearedGroq(true)
-      setTimeout(() => setClearedGroq(false), 1800)
     }, 500)
   }
 
@@ -163,38 +147,36 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
     }, 500)
   }
 
-  const handleFetchModels = async () => {
-    if (!apiKey.trim()) {
-      setMessage({ type: 'error', text: 'Please enter your API key first' })
-      setTimeout(() => setMessage(null), 3000)
-      return
-    }
-
-    setIsFetchingModels(true)
+  const handleIntaSendTopUp = async (pack: 'starter' | 'pro' = 'starter') => {
+    setIsStartingCheckout(true)
     try {
-      const response = await fetch('https://api.groq.com/openai/v1/models', {
-        headers: {
-          'Authorization': `Bearer ${apiKey.trim()}`,
-        },
-      })
-
-      if (!response.ok) {
-        throw new Error(`Failed to fetch models: ${response.status}`)
+      const { data: { session } } = await supabase.auth.getSession()
+      if (!session?.access_token) {
+        setMessage({ type: 'error', text: 'Please sign in first to buy credits.' })
+        return
       }
-
-      const data = await response.json()
-      const models = data.data?.map((m: any) => m.id) || []
-      setAvailableModels(models)
-      setMessage({ type: 'success', text: `Found ${models.length} available models` })
-      setTimeout(() => setMessage(null), 3000)
-    } catch (error) {
-      console.error('Failed to fetch models:', error)
-      setMessage({ type: 'error', text: 'Failed to fetch models. Check your API key.' })
-      setTimeout(() => setMessage(null), 3000)
+      const apiBase = import.meta.env.VITE_API_URL
+      const res = await fetch(`${apiBase}/api/billing/checkout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({ provider: 'intasend', pack }),
+      })
+      if (!res.ok) throw new Error('Checkout failed')
+      const data = await res.json()
+      if (data.checkout_url || data.url) {
+        window.location.href = data.checkout_url || data.url
+      }
+    } catch (err) {
+      console.error('IntaSend checkout error:', err)
+      setMessage({ type: 'error', text: 'Could not start IntaSend checkout.' })
     } finally {
-      setIsFetchingModels(false)
+      setIsStartingCheckout(false)
     }
   }
+
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
@@ -347,91 +329,59 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
           {activeTab === 'ai' && (
             <div className="space-y-3">
               <div>
-                <label className={`block text-sm font-medium mb-2 ${mutedColor}`}>Groq API Key</label>
-                <input
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Enter your Groq API key..."
+                <label className={`block text-sm font-medium mb-2 ${mutedColor}`}>AI Model</label>
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
                   className={`w-full p-3 text-sm ${inputBg} border ${borderColor} rounded-lg`}
-                />
-              </div>
-              <div>
-                <label className={`block text-sm font-medium mb-2 ${mutedColor}`}>Model</label>
-                <div className="flex gap-2">
-                  <select
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    className={`flex-1 p-3 text-sm ${inputBg} border ${borderColor} rounded-lg`}
-                  >
-                    {availableModels.length > 0 ? (
-                      availableModels.map((m) => (
-                        <option key={m} value={m}>{m}</option>
-                      ))
-                    ) : (
-                      <>
-                        <option value="openai/gpt-oss-20b">GPT-OSS 20B (Fast, Low Latency)</option>
-                        <option value="openai/gpt-oss-120b">GPT-OSS 120B (Best Reasoning)</option>
-                        <option value="qwen/qwen3.8-27b">Qwen 3.8 27B (General Chat)</option>
-                      </>
-                    )}
-                  </select>
-                  <button
-                    onClick={handleFetchModels}
-                    disabled={isFetchingModels || !apiKey.trim()}
-                    className={`p-3 border ${borderColor} rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
-                    title="Fetch available models"
-                  >
-                    <RefreshCw size={18} className={isFetchingModels ? 'animate-spin' : ''} />
-                  </button>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <button
-                  onClick={handleSaveGroqSettings}
-                  disabled={isSavingGroq}
-                  className="flex-1 flex items-center justify-center gap-2 p-3 bg-night-gold dark:bg-night-gold bg-day-gold text-white rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {isSavingGroq ? (
+                  <option value="llama-3.3-70b-versatile">Llama 3.3 70B (Recommended)</option>
+                  <option value="llama-3.1-8b-instant">Llama 3.1 8B (Fast)</option>
+                  <option value="mixtral-8x7b-32768">Mixtral 8x7B (Balanced)</option>
+                </select>
+              </div>
+              <button
+                onClick={handleSaveGroqSettings}
+                disabled={isSavingGroq}
+                className="w-full flex items-center justify-center gap-2 p-3 bg-night-gold dark:bg-night-gold bg-day-gold text-white rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {isSavingGroq ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" />
+                    Saving...
+                  </>
+                ) : savedGroq ? (
+                  <>
+                    <Check size={18} />
+                    Saved
+                  </>
+                ) : (
+                  'Save Model'
+                )}
+              </button>
+              <div className="border-t border-night-muted/20 dark:border-night-muted/20 border-day-sage/20 pt-3 space-y-3">
+                <h3 className={`text-sm font-medium ${textColor}`}>Credits</h3>
+                <button
+                  onClick={() => handleIntaSendTopUp('starter')}
+                  disabled={isStartingCheckout}
+                  className="w-full flex items-center justify-center gap-2 p-3 bg-night-gold dark:bg-night-gold bg-day-gold text-white rounded-lg hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {isStartingCheckout ? (
                     <>
                       <Loader2 size={18} className="animate-spin" />
-                      Saving...
-                    </>
-                  ) : savedGroq ? (
-                    <>
-                      <Check size={18} />
-                      Saved
+                      Processing...
                     </>
                   ) : (
                     <>
-                      <Key size={18} />
-                      Save
+                      <CreditCard size={18} />
+                      Top Up Credits (Starter)
                     </>
                   )}
                 </button>
-                <button
-                  onClick={handleClearGroqSettings}
-                  disabled={isClearingGroq}
-                  className={`flex-1 flex items-center justify-center gap-2 p-3 border ${borderColor} rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors ${mutedColor} disabled:opacity-50 disabled:cursor-not-allowed`}
-                >
-                  {isClearingGroq ? (
-                    <>
-                      <Loader2 size={18} className="animate-spin" />
-                      Clearing...
-                    </>
-                  ) : clearedGroq ? (
-                    <>
-                      <Check size={18} />
-                      Cleared
-                    </>
-                  ) : (
-                    'Clear'
-                  )}
-                </button>
+                <p className={`text-xs ${mutedColor}`}>
+                  Purchase credits via IntaSend to continue using AI features.
+                </p>
               </div>
-              <p className={`text-xs ${mutedColor}`}>
-                Your API key is stored locally on your device. Get a free key at <a href="https://console.groq.com" target="_blank" rel="noopener noreferrer" className="underline">console.groq.com</a>
-              </p>
             </div>
           )}
 
@@ -570,3 +520,4 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
 }
 
 export default SettingsModal
+

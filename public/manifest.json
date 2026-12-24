@@ -1,48 +1,29 @@
 {
-<<<<<<< HEAD
-  "id": "/",
-  "name": "Selah: Before the Throne",
-  "short_name": "Selah",
-  "description": "A spiritual companion for daily reflection and growth",
-  "start_url": "/",
-  "scope": "/",
-=======
   "name": "Selah: Before the Throne",
   "short_name": "Selah",
   "description": "A spiritual companion for daily reflection and growth",
   "start_url": "/selah/",
   "scope": "/selah/",
->>>>>>> c54b634 (Add Selah PWA, AI CRUD actions, and Android APK workflow)
   "display": "standalone",
   "background_color": "#0D1117",
   "theme_color": "#0D1117",
   "orientation": "portrait",
-<<<<<<< HEAD
-  "categories": ["lifestyle", "books"],
-  "icons": [
-    {
-      "src": "/favicon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
-    },
-    {
-      "src": "/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png"
-    },
-    {
-      "src": "/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png"
-=======
   "icons": [
     {
       "src": "/selah/favicon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"
->>>>>>> c54b634 (Add Selah PWA, AI CRUD actions, and Android APK workflow)
+    },
+    {
+      "src": "/selah/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/selah/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
     }
   ]
 }

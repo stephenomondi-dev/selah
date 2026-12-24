@@ -1,6 +1,7 @@
 import React, { useState, useEffect, createContext, useContext, lazy, Suspense } from 'react'
 import { AppProvider, useApp } from './context/AppContext'
 import { ToastProvider } from './context/ToastContext'
+import { getCurrentUser } from './lib/supabase'
 import type { Tab } from './types'
 import { Home, Book, Crown, Shield, BookOpen, Settings, Moon, Sun, MessageSquare, Loader2 } from 'lucide-react'
 import ErrorBoundary from './components/ErrorBoundary'
@@ -9,6 +10,7 @@ import Deeds from './pages/Deeds'
 import Eternity from './pages/Eternity'
 import ShieldPage from './pages/Shield'
 import Journal from './pages/Journal'
+import Landing from './pages/Landing'
 
 const SettingsModal = lazy(() => import('./components/SettingsModal'))
 const ChatModal = lazy(() => import('./components/ChatModal'))
@@ -41,6 +43,18 @@ const AppContent: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [chatOpen, setChatOpen] = useState(false)
   const [navigateToTab, setNavigateToTab] = useState<Tab | null>(null)
+  const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null)
+  const [isLoading, setIsLoading] = useState(true)
+
+  useEffect(() => {
+    // Check authentication status
+    const checkAuth = async () => {
+      const user = await getCurrentUser()
+      setIsAuthenticated(!!user)
+      setIsLoading(false)
+    }
+    checkAuth()
+  }, [])
 
   useEffect(() => {
     if (navigateToTab) {
@@ -95,6 +109,20 @@ const AppContent: React.FC = () => {
   const borderColor = theme === 'night' ? 'border-night-muted/20' : 'border-day-sage/20'
   const outerBgColor = theme === 'night' ? 'bg-[#1a1a2e]' : 'bg-[#e8e6e3]'
   const frameBorderColor = theme === 'night' ? 'border-night-muted/30' : 'border-day-sage/30'
+
+  // Show loading state while checking auth
+  if (isLoading) {
+    return (
+      <div className={`${outerBgColor} ${textColor} min-h-screen flex items-center justify-center`}>
+        <Loader2 size={48} className="animate-spin text-night-gold" />
+      </div>
+    )
+  }
+
+  // Show landing page if not authenticated
+  if (!isAuthenticated) {
+    return <Landing />
+  }
 
   return (
     <NavigationContext.Provider value={{ navigateTo }}>
