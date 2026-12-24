@@ -321,6 +321,15 @@ async function handleIntaSendWebhook(request, env) {
     // const expectedSignature = crypto.subtle.sign(...);
     // For now, skip signature verification
     
+    const expectedChallenge = env.INTASEND_WEBHOOK_CHALLENGE;
+    const receivedChallenge = typeof body?.challenge === "string" ? body.challenge : "";
+    if (!expectedChallenge || receivedChallenge !== expectedChallenge) {
+      return new Response(
+        JSON.stringify({ error: "Invalid webhook challenge" }),
+        { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const { event, data } = body;
     
     if (event === 'payment.success' || event === 'payment.completed') {
