@@ -727,11 +727,11 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in KES - major currency unit)
+    // Define prices per tier (in KES cents - smallest currency unit)
     const tierPrices = {
-      'starter': 4.99,
-      'pro': 14.99,
-      'lifetime': 99.99,
+      'starter': 499,   // 4.99 KES in cents
+      'pro': 1499,     // 14.99 KES in cents
+      'lifetime': 9999, // 99.99 KES in cents
     };
 
     const amount = tierPrices[targetTier] || tierPrices['starter'];
@@ -744,7 +744,7 @@ async function handleBillingCheckout(request, env) {
     });
 
     // Create IntaSend checkout using correct API format
-    // IntaSend uses amount in major currency unit (e.g., 4.99, not 499)
+    // IntaSend requires amount in smallest currency unit (cents)
     // Server-side checkout does NOT include public_key
     const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
     const payload = {
@@ -753,7 +753,7 @@ async function handleBillingCheckout(request, env) {
       email: tokenVerification.email,
       first_name: tokenVerification.email?.split('@')[0] || 'User',
       last_name: '',
-      phone_number: '',
+      phone_number: '254700000000', // Required placeholder
       redirect_url: 'https://selah.evalora-studio.workers.dev/app',
       api_ref: `selah-${userId}-${Date.now()}`,
     };
