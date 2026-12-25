@@ -713,9 +713,16 @@ async function handleBillingCheckout(request, env) {
     const publishableKey = env.INTASEND_PUBLISHABLE_KEY;
     const secretKey = env.INTASEND_SECRET_KEY;
 
+    console.log('IntaSend keys check:', {
+      hasPublishable: !!publishableKey,
+      hasSecret: !!secretKey,
+      publishablePrefix: publishableKey ? publishableKey.substring(0, 8) + '...' : 'none',
+    });
+
     if (!publishableKey || !secretKey) {
+      console.error('IntaSend keys not configured');
       return new Response(
-        JSON.stringify({ error: 'IntaSend keys not configured' }),
+        JSON.stringify({ error: 'IntaSend keys not configured in Worker secrets. Run: wrangler secret put INTASEND_PUBLISHABLE_KEY and wrangler secret put INTASEND_SECRET_KEY' }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -728,6 +735,13 @@ async function handleBillingCheckout(request, env) {
     };
 
     const price = tierPrices[targetTier] || tierPrices['starter'];
+
+    console.log('Creating IntaSend checkout:', {
+      userId,
+      email: tokenVerification.email,
+      tier: targetTier,
+      price,
+    });
 
     // Create IntaSend checkout
     const intasendResponse = await fetch('https://payment.intasend.com/api/v1/checkout/', {
@@ -752,16 +766,23 @@ async function handleBillingCheckout(request, env) {
       }),
     });
 
+    console.log('IntaSend response status:', intasendResponse.status);
+
     if (!intasendResponse.ok) {
       const errorText = await intasendResponse.text();
-      console.error('IntaSend checkout error:', errorText);
+      console.error('IntaSend checkout error:', {
+        status: intasendResponse.status,
+        statusText: intasendResponse.statusText,
+        body: errorText,
+      });
       return new Response(
-        JSON.stringify({ error: 'IntaSend checkout failed', details: errorText }),
+        JSON.stringify({ error: 'IntaSend checkout failed', status: intasendResponse.status, details: errorText }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     const intasendData = await intasendResponse.json();
+    console.log('IntaSend checkout data:', intasendData);
 
     return new Response(
       JSON.stringify({
