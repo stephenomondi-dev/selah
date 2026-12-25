@@ -4,7 +4,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { useApp } from '../context/AppContext'
 import { useToast } from '../context/ToastContext'
-import { buildAppContextSnapshot, type SelahActionCard } from '../utils/selahActions'
+import { buildAppContextSnapshot, getActionCardTitle, getActionCardDescription, type SelahActionCard, type SelahAction } from '../utils/selahActions'
 import { callSelahAI, type ApiError } from '../lib/ai';
 
 // SpeechRecognition type definition
@@ -275,6 +275,56 @@ const ChatModal: React.FC<{
     setPendingActions([])
     setAppliedActions(new Set())
 
+    // Handle quick action shortcuts directly without AI
+    const action = visibleQuickActions.find(a => a.label === messageToSend)
+    if (action && 'action' in action) {
+      // Direct action handler - show editable form immediately
+      const actionId = Date.now().toString()
+      let actionType: SelahAction['type']
+      let params: any
+
+      if (action.action === 'journal') {
+        actionType = 'create_journal_entry'
+        params = {
+          date: new Date().toISOString().split('T')[0],
+          gratitude: '',
+          confession: '',
+          growth: '',
+          prayerFocus: ''
+        }
+      } else if (action.action === 'deed') {
+        actionType = 'log_deed'
+        params = {
+          description: '',
+          category: 'Kindness to Others',
+          note: ''
+        }
+      } else if (action.action === 'prayer') {
+        actionType = 'add_prayer_request'
+        params = {
+          title: '',
+          notes: '',
+          answered: false
+        }
+      } else {
+        actionType = 'create_journal_entry'
+        params = { date: new Date().toISOString().split('T')[0], gratitude: '', confession: '', growth: '', prayerFocus: '' }
+      }
+
+      const actionCard: SelahActionCard = {
+        id: actionId,
+        type: actionType,
+        title: getActionCardTitle(actionType),
+        description: getActionCardDescription(actionType, params),
+        params,
+        suggested: true
+      }
+      setPendingActions([actionCard])
+      setEditingAction({ id: actionId, params: { ...params } })
+      setIsLoading(false)
+      return
+    }
+
     const conversationMessages = chatHistory.map(msg => ({
       role: msg.role as 'user' | 'assistant',
       content: msg.content,
@@ -460,9 +510,9 @@ Response format:
   ]
 
   const conversationQuickActions = [
-    { label: 'Draft Journal', icon: BookOpen, prompt: 'I want to create my Evening Reckoning journal entry now. If our conversation has gratitude, confession, growth, or prayerFocus details, extract them. Use gentle placeholders like "Silent reflection tonight" only for unmentioned fields. If there are no personal details yet, ask me one short question to gather context, then immediately emit the create_journal_entry function call.' },
-    { label: 'Log Deed', icon: Heart, prompt: 'I want to log a good deed from our conversation now. If we discussed a kind act, extract it along with the category (Kindness to Others, Secret Charity, Forgiveness, Self-Control, or Worship) and any note. If no deed was mentioned, ask me one short question, then immediately emit the log_deed function call.' },
-    { label: 'Add Prayer', icon: Sparkles, prompt: 'I want to add a prayer request from our conversation now. If we discussed a prayer need, extract the title and notes. If no prayer was mentioned, ask me one short question, then immediately emit the add_prayer_request function call.' },
+    { label: 'Draft Journal', icon: BookOpen, action: 'journal' as const },
+    { label: 'Log Deed', icon: Heart, action: 'deed' as const },
+    { label: 'Add Prayer', icon: Sparkles, action: 'prayer' as const },
   ]
 
   const visibleQuickActions = chatHistory.length >= 2 ? conversationQuickActions : starterQuickActions
@@ -743,7 +793,7 @@ Response format:
             {visibleQuickActions.map((action) => (
               <button
                 key={action.label}
-                onClick={() => handleSend(action.prompt)}
+                onClick={() => handleSend('prompt' in action ? action.prompt : action.label)}
                 disabled={isLoading}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs whitespace-nowrap border ${borderColor} ${mutedColor} hover:bg-black/5 dark:hover:bg-white/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex-shrink-0`}
               >
