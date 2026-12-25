@@ -31,6 +31,7 @@ const Journal: React.FC = () => {
   const bgColor = theme === 'night' ? 'bg-night-surface' : 'bg-day-surface'
   const borderColor = theme === 'night' ? 'border-night-muted/20' : 'border-day-sage/20'
   const inputBg = theme === 'night' ? 'bg-night-bg' : 'bg-day-bg'
+  const textColor = theme === 'night' ? 'text-night-text' : 'text-day-ink'
 
   useEffect(() => {
     if ('Notification' in window) {
@@ -69,6 +70,12 @@ const Journal: React.FC = () => {
       showToast('success', 'Evening reckoning saved')
       setTimeout(() => setSubmitted(false), 3000)
     }
+  }
+
+  const [reflectionPrompt, setReflectionPrompt] = useState(false)
+
+  const handleReflectPrompt = () => {
+    setReflectionPrompt(true)
   }
 
   const formatDate = (timestamp: string): string => {
@@ -204,12 +211,37 @@ const Journal: React.FC = () => {
       </div>
 
       {submitted && (
-        <div className={`p-4 rounded-lg bg-green-500/20 text-green-600 dark:text-green-400`}>
-          <div className="flex items-center gap-2">
-            <CheckCircle size={20} />
-            <span className="font-medium">Tonight's reckoning sealed</span>
+        <>
+          <div className={`p-4 rounded-lg bg-green-500/20 text-green-600 dark:text-green-400`}>
+            <div className="flex items-center gap-2">
+              <CheckCircle size={20} />
+              <span className="font-medium">Tonight's reckoning sealed</span>
+            </div>
           </div>
-        </div>
+          {!reflectionPrompt && (
+            <button
+              onClick={handleReflectPrompt}
+              className={`w-full p-4 rounded-lg ${bgColor} border ${borderColor} ${textColor} hover:opacity-80 transition-opacity`}
+            >
+              What is one thing worth carrying from today's reading into tomorrow?
+            </button>
+          )}
+          {reflectionPrompt && (
+            <div className={`p-4 rounded-lg ${bgColor} border ${borderColor}`}>
+              <p className={`text-sm ${mutedColor} mb-2`}>What is one thing worth carrying from today's reading into tomorrow?</p>
+              <textarea
+                placeholder="Reflect on your day..."
+                className={`w-full h-20 p-3 text-sm ${inputBg} border ${borderColor} rounded-lg resize-none`}
+              />
+              <button
+                onClick={() => setReflectionPrompt(false)}
+                className={`mt-2 px-4 py-2 rounded-lg ${goldColor} hover:opacity-80 transition-opacity text-sm`}
+              >
+                Save Reflection
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {!showForm ? (

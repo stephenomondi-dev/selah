@@ -274,6 +274,15 @@ const Sanctuary: React.FC = () => {
         </p>
       </div>
 
+      {/* Welcome-back banner when starting fresh */}
+      {dailyVitals.prayerCount === 0 && dailyVitals.bibleStudy === false && todayDeeds === 0 && dailyVitals.purityStreak === 0 && (
+        <div className={`rounded-2xl p-4 border ${borderColor} ${bgColor}`}>
+          <p className={`text-sm text-center ${textColor}`}>
+            Welcome back. You don't have to catch up on missed days—start with one chapter and one honest prayer.
+          </p>
+        </div>
+      )}
+
       <div className="space-y-4">
         <h3 className={`font-display text-lg font-semibold ${goldColor}`}>Today's Spiritual Vitals</h3>
         <div className="vitals-grid">

@@ -220,18 +220,18 @@ const Landing: React.FC = () => {
   const sellingPoints = [
     {
       icon: Book,
-      title: 'Bible-Based Wisdom',
-      description: 'Every response is grounded in Scripture with chapter and verse references, ensuring your spiritual growth is anchored in truth.'
+      title: 'Busyness erodes rhythm',
+      description: 'Faith rarely fades all at once; it usually gets crowded out by notifications, fatigue, and unanswered questions.'
     },
     {
       icon: Heart,
-      title: 'Personalized Journey',
-      description: 'Selah learns from your prayer patterns, journal entries, and spiritual state to provide context-aware guidance tailored to your walk.'
+      title: 'Information isn\'t formation',
+      description: 'Reading a verse once is easy; remembering it, praying through it, and living it out takes structure.'
     },
     {
       icon: Zap,
-      title: 'Instant Reflection',
-      description: 'Get immediate spiritual insight whenever you need it—during trials, in moments of gratitude, or for daily encouragement.'
+      title: 'Accountability without guilt',
+      description: 'A calm daily space makes it easier to return after hard or distracted seasons.'
     },
     {
       icon: Lock,
@@ -322,10 +322,10 @@ const Landing: React.FC = () => {
       {/* Hero Section */}
       <section className="max-w-6xl mx-auto px-4 py-20 md:py-32 text-center">
         <h1 className="font-display text-4xl md:text-6xl font-semibold text-night-gold mb-6">
-          Selah: Before the Throne
+          A steadier walk with God in the middle of a loud week.
         </h1>
         <p className="text-xl text-night-muted max-w-2xl mx-auto mb-8">
-          Your daily spiritual companion for reflection, growth, and intimate communion with God. AI-powered guidance grounded in Scripture.
+          Selah helps you stay consistent with scripture memory, prayer, and honest reflection—without turning faith into a checklist.
         </p>
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <button
@@ -347,7 +347,7 @@ const Landing: React.FC = () => {
       {/* Selling Points */}
       <section id="features" className="max-w-6xl mx-auto px-4 py-20 bg-night-surface/50">
         <h2 className="font-display text-3xl font-semibold text-night-gold mb-12 text-center">
-          Why Choose Selah?
+          Why a daily guide matters
         </h2>
         <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
           {sellingPoints.map((point, index) => (
@@ -422,8 +422,11 @@ const Landing: React.FC = () => {
         <h2 className="font-display text-3xl font-semibold text-night-gold mb-4 text-center">
           Simple, Transparent Pricing
         </h2>
-        <p className="text-night-muted text-center mb-12 max-w-2xl mx-auto">
+        <p className="text-night-muted text-center mb-4 max-w-2xl mx-auto">
           Start free with 100 credits. Upgrade when you're ready for more.
+        </p>
+        <p className="text-night-muted text-center mb-12 max-w-2xl mx-auto text-sm italic">
+          Invest once in tools that help you stay attentive.
         </p>
         <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
           {Object.values(TIERS).map((tier) => (
