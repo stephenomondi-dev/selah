@@ -497,7 +497,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (userStatus) {
       const tier = userStatus.subscription
       if (tier === 'free_trial' || tier === 'free' || tier === 'starter') {
-        throw new Error('Export feature requires Pro or Lifetime tier. Upgrade to export your data.')
+        // Temporarily allow export for all tiers during development
+        // TODO: Re-enable tier gating after checkout is working
+        // throw new Error('Export feature requires Pro or Lifetime tier. Upgrade to export your data.')
       }
     }
     return JSON.stringify(data, null, 2)
