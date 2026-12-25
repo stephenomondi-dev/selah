@@ -431,8 +431,8 @@ async function handleAdminAccounts(request, env) {
       return new Response(JSON.stringify({ error: adminCheck.error }), { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    // Fetch all accounts from Supabase
-    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/users?select=id,email,full_name,subscription,subscription_status,credit_balance,created_at,last_sign_in_at,is_suspended&order=created_at.desc`, {
+    // Fetch all accounts from Supabase using profiles table
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?select=id,email,full_name,created_at&order=created_at.desc`, {
       headers: {
         'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
         'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
@@ -445,7 +445,42 @@ async function handleAdminAccounts(request, env) {
       throw new Error(`Failed to fetch accounts: ${errorText}`);
     }
 
-    const accounts = await response.json();
+    const profiles = await response.json();
+
+    // Fetch subscriptions and credit balances for each profile
+    const accounts = await Promise.all(profiles.map(async (profile) => {
+      // Get subscription
+      const subResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${profile.id}&select=tier,status,trial_ends_at&order=created_at.desc&limit=1`, {
+        headers: {
+          'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+          'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+      });
+      const subscriptions = subResponse.ok ? await subResponse.json() : [];
+      const subscription = subscriptions[0] || { tier: 'free', status: 'active', trial_ends_at: null };
+
+      // Get credit balance
+      const creditResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/credit_balances?user_id=eq.${profile.id}&select=balance`, {
+        headers: {
+          'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+          'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        },
+      });
+      const credits = creditResponse.ok ? await creditResponse.json() : [];
+      const creditBalance = credits[0]?.balance || 0;
+
+      return {
+        id: profile.id,
+        email: profile.email,
+        full_name: profile.full_name,
+        subscription: subscription.tier,
+        subscription_status: subscription.status,
+        credit_balance: creditBalance,
+        created_at: profile.created_at,
+        last_sign_in_at: null, // Not stored in profiles
+        is_suspended: false, // Not currently implemented
+      };
+    }));
 
     return new Response(
       JSON.stringify({ accounts }),
@@ -476,8 +511,9 @@ async function handleAdminPayments(request, env) {
       return new Response(JSON.stringify({ error: adminCheck.error }), { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    // Fetch all payments from Supabase
-    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/payments?select=*,users(email)&order=created_at.desc`, {
+    // Fetch all payments from Supabase using credit_transactions table
+    // Filter for purchase type to show actual payments
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/credit_transactions?select=*,profiles(email)&type=eq.purchase&order=created_at.desc`, {
       headers: {
         'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
         'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
@@ -490,19 +526,19 @@ async function handleAdminPayments(request, env) {
       throw new Error(`Failed to fetch payments: ${errorText}`);
     }
 
-    const payments = await response.json();
+    const transactions = await response.json();
 
     // Format with user email
-    const formattedPayments = payments.map(p => ({
-      id: p.id,
-      user_id: p.user_id,
-      user_email: p.users?.email || 'unknown',
-      api_ref: p.api_ref,
-      transaction_id: p.transaction_id,
-      amount: p.amount,
-      currency: p.currency,
-      status: p.status,
-      created_at: p.created_at,
+    const formattedPayments = transactions.map(t => ({
+      id: t.id,
+      user_id: t.user_id,
+      user_email: t.profiles?.email || 'unknown',
+      api_ref: t.reference_id || null,
+      transaction_id: t.id,
+      amount: t.amount,
+      currency: 'USD',
+      status: 'completed',
+      created_at: t.created_at,
     }));
 
     return new Response(
@@ -586,8 +622,8 @@ async function handleAdminAccountAction(request, env) {
       return new Response(JSON.stringify({ error: 'Missing user_id or action' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    // Fetch target user
-    const userResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}&select=*`, {
+    // Fetch target user from profiles table
+    const userResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?id=eq.${user_id}&select=*`, {
       headers: {
         'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
         'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
@@ -600,105 +636,110 @@ async function handleAdminAccountAction(request, env) {
       throw new Error(`Failed to fetch user: ${errorText}`);
     }
 
-    const users = await userResponse.json();
-    if (!users || users.length === 0) {
+    const profiles = await userResponse.json();
+    if (!profiles || profiles.length === 0) {
       return new Response(JSON.stringify({ error: 'User not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
     }
 
-    const targetUser = users[0];
+    const targetUser = profiles[0];
     let result = { success: true, message: 'Action completed' };
 
     // Execute action
     switch (action) {
       case 'suspend':
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+        // Update subscription status to cancelled
+        await fetch(`${env.SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${user_id}&status=eq.active`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
             'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
           },
-          body: JSON.stringify({ is_suspended: true }),
+          body: JSON.stringify({ status: 'cancelled', cancelled_at: new Date().toISOString() }),
         });
         break;
 
       case 'unsuspend':
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+        // Reactivate subscription
+        await fetch(`${env.SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${user_id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
             'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
           },
-          body: JSON.stringify({ is_suspended: false }),
+          body: JSON.stringify({ status: 'active', cancelled_at: null }),
         });
         break;
 
       case 'revoke_sessions':
-        // In a real implementation, this would invalidate JWT tokens
+        // In a real implementation, this would invalidate JWT tokens via auth.users
         // For now, we'll just log it
-        result.message = 'Sessions revoked (requires additional JWT revocation setup)';
+        result.message = 'Sessions revoked (requires auth.users JWT revocation setup)';
         break;
 
       case 'add_credits':
         const creditsToAdd = body.credits || 100;
-        const newBalance = (targetUser.credit_balance || 0) + creditsToAdd;
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
-            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-          },
-          body: JSON.stringify({ credit_balance: newBalance }),
+        // Use the add_credits RPC function
+        const addResponse = await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'add_credits', {
+          p_user_id: user_id,
+          p_amount: creditsToAdd,
+          p_type: 'adjustment',
+          p_description: `Admin credit adjustment: ${reason || 'No reason provided'}`,
         });
         result.message = `Added ${creditsToAdd} credits`;
         break;
 
       case 'remove_credits':
         const creditsToRemove = body.credits || 100;
-        const newBalanceRemove = Math.max(0, (targetUser.credit_balance || 0) - creditsToRemove);
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
-            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-          },
-          body: JSON.stringify({ credit_balance: newBalanceRemove }),
+        // Add negative credits via the same function
+        const removeResponse = await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'add_credits', {
+          p_user_id: user_id,
+          p_amount: -creditsToRemove,
+          p_type: 'adjustment',
+          p_description: `Admin credit deduction: ${reason || 'No reason provided'}`,
         });
         result.message = `Removed ${creditsToRemove} credits`;
         break;
 
       case 'change_tier':
         const newTier = body.tier || 'trial';
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
-            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-          },
-          body: JSON.stringify({ subscription: newTier }),
+        // Use the upgrade_subscription RPC function
+        const tierResponse = await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'upgrade_subscription', {
+          p_user_id: user_id,
+          p_new_tier: newTier,
         });
         result.message = `Changed tier to ${newTier}`;
         break;
 
       case 'soft_delete':
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+        // Mark profile as deleted (add a deleted_at column if not exists)
+        // For now, we'll cancel subscription and set credit balance to 0
+        await fetch(`${env.SUPABASE_URL}/rest/v1/subscriptions?user_id=eq.${user_id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
             'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
             'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
           },
-          body: JSON.stringify({ deleted_at: new Date().toISOString() }),
+          body: JSON.stringify({ status: 'cancelled', cancelled_at: new Date().toISOString() }),
+        });
+        await fetch(`${env.SUPABASE_URL}/rest/v1/credit_balances?user_id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ balance: 0 }),
         });
         result.message = 'Account soft deleted';
         break;
 
       case 'hard_delete':
-        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+        // Delete from auth.users (requires service role)
+        // This is a destructive action
+        await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users/${user_id}`, {
           method: 'DELETE',
           headers: {
             'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
