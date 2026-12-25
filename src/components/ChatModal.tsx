@@ -1,4 +1,4 @@
-﻿import React, { useState, useRef, useEffect } from 'react'
+﻿import React, { useState, useRef, useEffect, useCallback } from 'react'
 import { X, Send, Trash2, Check, Sparkles, Volume2, VolumeX, Edit2, Clock, Heart, BookOpen, Key, Mic, MicOff } from 'lucide-react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -6,6 +6,19 @@ import { useApp } from '../context/AppContext'
 import { useToast } from '../context/ToastContext'
 import { buildAppContextSnapshot, type SelahActionCard } from '../utils/selahActions'
 import { callSelahAI, type ApiError } from '../lib/ai';
+
+// SpeechRecognition type definition
+interface SpeechRecognition extends EventTarget {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  start(): void
+  abort(): void
+  onstart: ((event: Event) => void) | null
+  onresult: ((event: any) => void) | null
+  onerror: ((event: any) => void) | null
+  onend: ((event: Event) => void) | null
+}
 
 const ChatModal: React.FC<{
   isOpen: boolean
@@ -21,6 +34,7 @@ const ChatModal: React.FC<{
   const [editingAction, setEditingAction] = useState<{ id: string; params: any } | null>(null)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isListening, setIsListening] = useState(false)
+  const recognitionRef = useRef<SpeechRecognition | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
 
   const bgColor = theme === 'night' ? 'bg-night-surface' : 'bg-day-surface'
@@ -30,35 +44,58 @@ const ChatModal: React.FC<{
   const goldColor = theme === 'night' ? 'text-night-gold' : 'text-day-gold'
   const inputBg = theme === 'night' ? 'bg-night-bg' : 'bg-day-bg'
 
-  // Repair common UTF-8/CP1252 mojibake encoding glitches
-  const repairMojibake = (text: string): string => {
-    return text
-      .replace(/â€¢/g, '•')
-      .replace(/â€”/g, '—')
-      .replace(/â€“/g, '–')
-      .replace(/â€™/g, "'")
-      .replace(/â€œ/g, '"')
-      .replace(/â€/g, '"')
-      .replace(/â‚¬/g, '€')
-      .replace(/â„¢/g, '™')
-      .replace(/â€¦/g, '…')
-      .replace(/Ã¢/g, 'â')
-      .replace(/Ã©/g, 'é')
-      .replace(/Ã¨/g, 'è')
-      .replace(/Ã´/g, 'ô')
-      .replace(/Ã»/g, 'ù')
-      .replace(/Ã®/g, 'î')
-      .replace(/Ãª/g, 'ê')
-      .replace(/Ã«/g, 'ë')
-      .replace(/Ã¼/g, 'ü')
-      .replace(/Ã¶/g, 'ö')
-      .replace(/Ã¤/g, 'ä')
-      .replace(/ÃŸ/g, 'ß')
-  }
-
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [chatHistory, pendingActions])
+
+  // Initialize speech recognition
+  useEffect(() => {
+    const SpeechRecognitionClass = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition
+    
+    if (!SpeechRecognitionClass) {
+      console.log('Speech recognition not supported in this browser')
+      showToast('error', 'Voice input not supported in this browser')
+      return
+    }
+
+    const recognition = new SpeechRecognitionClass()
+    recognition.continuous = false
+    recognition.interimResults = false
+    recognition.lang = 'en-US'
+
+    recognition.onstart = () => {
+      console.log('Speech recognition started')
+      setIsListening(true)
+    }
+
+    recognition.onresult = (event: any) => {
+      console.log('Speech recognition result:', event)
+      const transcript = event.results?.[0]?.[0]?.transcript
+      if (transcript) {
+        setInput(prev => prev + (prev ? ' ' : '') + transcript)
+      }
+      setIsListening(false)
+    }
+
+    recognition.onerror = (event: any) => {
+      console.error('Speech recognition error:', event.error)
+      setIsListening(false)
+      // Toast calls moved to toggleListening to avoid stale closure
+    }
+
+    recognition.onend = () => {
+      console.log('Speech recognition ended')
+      setIsListening(false)
+    }
+
+    recognitionRef.current = recognition
+
+    return () => {
+      if (recognitionRef.current) {
+        recognitionRef.current.abort()
+      }
+    }
+  }, []) // Empty deps - run once on mount
 
   const speakText = (text: string) => {
     if ('speechSynthesis' in window) {
@@ -79,6 +116,49 @@ const ChatModal: React.FC<{
       setIsSpeaking(false)
     }
   }
+
+  const toggleListening = useCallback(() => {
+    if (!recognitionRef.current) {
+      showToast('error', 'Voice input not supported in this browser')
+      return
+    }
+
+    if (isListening) {
+      console.log('Stopping speech recognition')
+      recognitionRef.current.abort()
+      setIsListening(false)
+    } else {
+      try {
+        console.log('Starting speech recognition')
+        recognitionRef.current.start()
+      } catch (error) {
+        console.error('Failed to start speech recognition:', error)
+        setIsListening(false)
+        showToast('error', 'Failed to start voice input')
+      }
+    }
+  }, [isListening, showToast])
+
+  // Override recognition error handler with fresh toast function
+  useEffect(() => {
+    if (recognitionRef.current) {
+      recognitionRef.current.onerror = (event: any) => {
+        console.error('Speech recognition error:', event.error)
+        setIsListening(false)
+        if (event.error === 'not-allowed') {
+          showToast('error', 'Microphone access denied. Please enable microphone permissions.')
+        } else if (event.error === 'no-speech') {
+          showToast('info', 'No speech detected. Please try again.')
+        } else {
+          showToast('error', 'Voice input failed. Please type your message.')
+        }
+      }
+    }
+  }, [showToast])
+
+
+
+
 
   if (!isOpen) return null
 
@@ -286,7 +366,7 @@ Response format:
       }
 
       const content = data.choices?.[0]?.message?.content || ''
-      addChatMessage({ role: 'assistant', content: repairMojibake(content) })
+      addChatMessage({ role: 'assistant', content })
     } catch (error) {
       let errorMessage = 'I apologize, but I encountered an error. Please try again.'
       if (error && typeof error === 'object' && 'error' in error) {
@@ -446,12 +526,12 @@ Response format:
                         remarkPlugins={[remarkGfm]}
                         components={MarkdownComponents}
                       >
-                        {repairMojibake(msg.content)}
+                        {msg.content}
                       </ReactMarkdown>
                     </div>
                     {'speechSynthesis' in window && (
                       <button
-                        onClick={() => isSpeaking ? stopSpeaking() : speakText(repairMojibake(msg.content))}
+                        onClick={() => isSpeaking ? stopSpeaking() : speakText(msg.content)}
                         className={`flex items-center gap-1 text-xs ${mutedColor} hover:opacity-70 transition-colors`}
                       >
                         {isSpeaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
@@ -674,7 +754,7 @@ Response format:
           </div>
           <div className="flex gap-2">
             <button
-              onClick={() => setIsListening(!isListening)}
+              onClick={() => toggleListening()}
               className={`p-3 rounded-lg border ${borderColor} ${isListening ? 'text-red-500' : mutedColor} hover:bg-black/5 dark:hover:bg-white/10 transition-colors`}
               title={isListening ? 'Stop listening' : 'Voice input'}
             >
@@ -686,7 +766,7 @@ Response format:
               onChange={(e) => setInput(e.target.value)}
               onKeyPress={(e) => e.key === 'Enter' && handleSend()}
               placeholder={isListening ? 'Listening...' : 'Ask a question about faith, Scripture, or spiritual growth...'}
-              disabled={isLoading}
+              disabled={isLoading || isListening}
               className={`flex-1 p-3 text-sm ${inputBg} border ${borderColor} rounded-lg resize-none disabled:opacity-50`}
             />
             <button

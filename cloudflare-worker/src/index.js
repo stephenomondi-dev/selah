@@ -554,7 +554,9 @@ async function handleAIRequest(request, env) {
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
+    // Content is UTF-8 encoded from Groq API - no mojibake repair needed
+
     // Calculate token usage
     const promptTokens = groqData.usage?.prompt_tokens || 0;
     const completionTokens = groqData.usage?.completion_tokens || 0;

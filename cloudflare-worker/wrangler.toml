@@ -20,6 +20,8 @@ BREVO_SENDER_EMAIL = "support.velorachat@gmail.com"
 BREVO_SENDER_NAME = "Selah"
 # Groq model (optional - defaults to openai/gpt-oss-120b)
 GROQ_MODEL = "openai/gpt-oss-120b"
+# USD to KES fallback rate (used if live fetch fails)
+USD_TO_KES_FALLBACK = "130"
 
 # Secrets (set via: wrangler secret put <NAME>)
 # Required secrets:
@@ -30,3 +32,6 @@ GROQ_MODEL = "openai/gpt-oss-120b"
 # - GROQ_API_KEY
 # - INTASEND_WEBHOOK_SECRET
 # - BREVO_API_KEY
+# - INTASEND_PUBLISHABLE_KEY
+# - INTASEND_SECRET_KEY
+# - INTASEND_WEBHOOK_CHALLENGE

@@ -77,6 +77,7 @@ const Sanctuary: React.FC = () => {
   const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; id: string | null }>({ isOpen: false, id: null })
   const [hiddenCards, setHiddenCards] = useState<Set<string>>(new Set())
   const [newMemoryVerse, setNewMemoryVerse] = useState({ reference: '', text: '' })
+  const [isAddingMemoryVerse, setIsAddingMemoryVerse] = useState(false)
   const [editingMemoryVerse, setEditingMemoryVerse] = useState<{ id: string; reference: string; text: string } | null>(null)
   const [deleteMemoryConfirm, setDeleteMemoryConfirm] = useState<{ isOpen: boolean; id: string | null }>({ isOpen: false, id: null })
 
@@ -143,6 +144,7 @@ const Sanctuary: React.FC = () => {
     const featureCheck = checkFeatureAccess('scripture_verses')
     if (!featureCheck.allowed) {
       showToast('error', featureCheck.reason || 'Feature not available')
+      setIsAddingMemoryVerse(false)
       return
     }
 
@@ -154,9 +156,14 @@ const Sanctuary: React.FC = () => {
         mastery: 'learning',
       })
       setNewMemoryVerse({ reference: '', text: '' })
+      setIsAddingMemoryVerse(false)
       showToast('success', 'Memory verse added')
     }
   }
+
+
+
+
 
   const handleEditMemoryVerse = () => {
     if (editingMemoryVerse && editingMemoryVerse.reference && editingMemoryVerse.text) {
@@ -327,14 +334,17 @@ const Sanctuary: React.FC = () => {
         <div className="flex items-center justify-between">
           <h3 className={`font-display text-lg font-semibold ${goldColor}`}>Scripture Memory</h3>
           <button
-            onClick={() => setNewMemoryVerse({ reference: '', text: '' })}
+            onClick={() => {
+              setIsAddingMemoryVerse(true)
+              setNewMemoryVerse({ reference: '', text: '' })
+            }}
             className={`p-2 rounded-full hover:bg-black/5 dark:hover:bg-white/10 ${goldColor}`}
           >
             <Plus size={18} />
           </button>
         </div>
 
-        {newMemoryVerse.reference || newMemoryVerse.text ? (
+        {isAddingMemoryVerse ? (
           <div className={`${bgColor} rounded-xl p-3 border ${borderColor}`}>
             <input
               type="text"
@@ -358,7 +368,10 @@ const Sanctuary: React.FC = () => {
                 Add
               </button>
               <button
-                onClick={() => setNewMemoryVerse({ reference: '', text: '' })}
+                onClick={() => {
+                  setIsAddingMemoryVerse(false)
+                  setNewMemoryVerse({ reference: '', text: '' })
+                }}
                 className={`p-2 text-sm border ${borderColor} rounded-lg hover:bg-black/5 dark:hover:bg-white/10 transition-colors`}
               >
                 Cancel
