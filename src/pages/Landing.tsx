@@ -16,27 +16,27 @@ const Landing: React.FC = () => {
   const [verificationCode, setVerificationCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
-  const [isStandalone, setIsStandalone] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [openFaq, setOpenFaq] = useState<number | null>(null)
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true)
 
   useEffect(() => {
-    setIsStandalone(window.matchMedia('(display-mode: standalone)').matches)
-    
+
     // Check for intendedTier in URL or sessionStorage
     const urlParams = new URLSearchParams(window.location.search)
     const tierParam = urlParams.get('tier') as TierId
     const storedTier = sessionStorage.getItem('intendedTier') as TierId
-    
+
     if (tierParam && TIERS[tierParam]) {
       setIntendedTier(tierParam)
       sessionStorage.setItem('intendedTier', tierParam)
     } else if (storedTier && TIERS[storedTier]) {
       setIntendedTier(storedTier)
     }
-    
+
     const checkAuth = async () => {
       const user = await getCurrentUser()
+      setIsCheckingAuth(false)
       if (user) {
         window.location.href = '/app'
       }
@@ -240,9 +240,16 @@ const Landing: React.FC = () => {
     }
   ]
 
-  if (isStandalone) {
-    window.location.href = '/app'
-    return null
+  // Show loading state while checking auth to prevent flicker
+  if (isCheckingAuth) {
+    return (
+      <div className="min-h-screen bg-night-bg flex items-center justify-center">
+        <div className="text-center">
+          <div className="w-12 h-12 border-2 border-night-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-night-muted text-sm">Loading...</p>
+        </div>
+      </div>
+    )
   }
 
   const handleTierSelect = (tierId: TierId) => {
