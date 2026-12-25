@@ -727,23 +727,24 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in USD)
+    // Define prices per tier (in KES - IntaSend requires KES)
     const tierPrices = {
-      'starter': 4.99,
-      'pro': 14.99,
-      'lifetime': 99.99,
+      'starter': 499,  // 4.99 KES in cents
+      'pro': 1499,    // 14.99 KES in cents
+      'lifetime': 9999, // 99.99 KES in cents
     };
 
-    const price = tierPrices[targetTier] || tierPrices['starter'];
+    const amount = tierPrices[targetTier] || tierPrices['starter'];
 
     console.log('Creating IntaSend checkout:', {
       userId,
       email: tokenVerification.email,
       tier: targetTier,
-      price,
+      amount,
     });
 
     // Create IntaSend checkout using correct API format
+    // IntaSend requires amount in smallest currency unit (cents)
     const intasendResponse = await fetch('https://payment.intasend.com/api/v1/checkout/', {
       method: 'POST',
       headers: {
@@ -751,7 +752,7 @@ async function handleBillingCheckout(request, env) {
         'Authorization': `Bearer ${secretKey}`,
       },
       body: JSON.stringify({
-        amount: price,
+        amount: amount,
         currency: 'KES',
         email: tokenVerification.email,
         first_name: tokenVerification.email?.split('@')[0] || 'User',
@@ -770,13 +771,26 @@ async function handleBillingCheckout(request, env) {
 
     if (!intasendResponse.ok) {
       const errorText = await intasendResponse.text();
+      let errorJson = null;
+      try {
+        errorJson = JSON.parse(errorText);
+      } catch (e) {
+        // Not JSON, keep as text
+      }
       console.error('IntaSend checkout error:', {
         status: intasendResponse.status,
         statusText: intasendResponse.statusText,
         body: errorText,
+        json: errorJson,
       });
       return new Response(
-        JSON.stringify({ error: 'IntaSend checkout failed', status: intasendResponse.status, details: errorText }),
+        JSON.stringify({
+          error: 'IntaSend checkout failed',
+          status: intasendResponse.status,
+          statusText: intasendResponse.statusText,
+          details: errorText,
+          json: errorJson,
+        }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -788,7 +802,8 @@ async function handleBillingCheckout(request, env) {
       JSON.stringify({
         url: intasendData.url || intasendData.checkout_url,
         tier: targetTier,
-        amount: price,
+        amount: amount,
+        amount_display: (amount / 100).toFixed(2) + ' KES',
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
