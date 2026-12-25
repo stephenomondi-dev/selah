@@ -1,6 +1,6 @@
-﻿const CACHE_NAME = 'selah-v5';
-const STATIC_CACHE = 'selah-static-v5';
-const DYNAMIC_CACHE = 'selah-dynamic-v5';
+﻿const CACHE_NAME = 'selah-v6';
+const STATIC_CACHE = 'selah-static-v6';
+const DYNAMIC_CACHE = 'selah-dynamic-v6';
 
 const urlsToCache = [
   '/',
@@ -15,17 +15,29 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(STATIC_CACHE).then((cache) => cache.addAll(urlsToCache))
   );
-  self.skipWaiting();
+  // Don't use skipWaiting() to prevent immediate activation on iOS PWA
 });
 
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Network-first for index.html to ensure live updates
+  // Cache-first for index.html to prevent flicker on iOS PWA
   if (url.pathname === '/' || url.pathname === '/index.html') {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
+      caches.match(event.request).then((response) => {
+        if (response) {
+          // Update cache in background
+          fetch(event.request).then((networkResponse) => {
+            if (networkResponse && networkResponse.ok) {
+              caches.open(DYNAMIC_CACHE).then((cache) => {
+                cache.put(event.request, networkResponse.clone());
+              });
+            }
+          });
+          return response;
+        }
+        // Network fallback if not in cache
+        return fetch(event.request).then((response) => {
           const responseClone = response.clone();
           caches.open(DYNAMIC_CACHE).then((cache) => {
             if (event.request.url.startsWith('http')) {
@@ -33,8 +45,8 @@ self.addEventListener('fetch', (event) => {
             }
           });
           return response;
-        })
-        .catch(() => caches.match(event.request))
+        });
+      })
     );
     return;
   }
@@ -79,6 +91,6 @@ self.addEventListener('activate', (event) => {
       );
     })
   );
-  self.clients.claim();
+  // Don't use clients.claim() to prevent immediate takeover on iOS PWA
 });
 
