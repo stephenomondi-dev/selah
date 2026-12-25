@@ -745,9 +745,9 @@ async function handleBillingCheckout(request, env) {
 
     // Create IntaSend checkout using correct API format
     // IntaSend uses amount in major currency unit (e.g., 4.99, not 499)
+    // Server-side checkout does NOT include public_key
     const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
     const payload = {
-      public_key: publishableKey,
       amount: amount,
       currency: 'KES',
       email: tokenVerification.email,
@@ -760,7 +760,7 @@ async function handleBillingCheckout(request, env) {
 
     console.log('IntaSend request:', {
       url: intasendUrl,
-      payload: { ...payload, public_key: publishableKey?.substring(0, 8) + '...' },
+      payload,
     });
 
     const intasendResponse = await fetch(intasendUrl, {
