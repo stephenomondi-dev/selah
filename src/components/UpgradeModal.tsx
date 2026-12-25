@@ -12,6 +12,34 @@ interface UpgradeModalProps {
 const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, currentTier }) => {
   const [isStartingCheckout, setIsStartingCheckout] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const [kesEstimates, setKesEstimates] = useState<Partial<Record<TierId, number>>>({})
+  const [fxRate, setFxRate] = useState<number | null>(null)
+  const [isFetchingRates, setIsFetchingRates] = useState(false)
+
+  // Fetch FX rates when modal opens
+  React.useEffect(() => {
+    if (isOpen) {
+      const fetchRates = async () => {
+        setIsFetchingRates(true)
+        try {
+          const apiBase = import.meta.env.VITE_API_URL
+          const res = await fetch(`${apiBase}/api/billing/rates`)
+
+          if (res.ok) {
+            const data = await res.json()
+            setKesEstimates(data.kes_estimates || {})
+            setFxRate(data.fx_rate || null)
+          }
+        } catch (e) {
+          console.error('Failed to fetch FX rates:', e)
+        } finally {
+          setIsFetchingRates(false)
+        }
+      }
+
+      fetchRates()
+    }
+  }, [isOpen])
 
   const handleCheckout = async (tierId: TierId) => {
     setIsStartingCheckout(true)
@@ -140,6 +168,14 @@ const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, currentTie
                     <div className="mb-6">
                       <span className="text-3xl font-display font-semibold text-night-gold">{tier.price}</span>
                       <span className="text-night-muted text-sm ml-2">{tier.period}</span>
+                      {kesEstimates[tier.id] !== undefined && (
+                        <div className="text-night-muted text-xs mt-1 opacity-70">
+                          ≈ KES {kesEstimates[tier.id]!.toLocaleString()} (est. at {fxRate?.toFixed(2)} KES/USD)
+                        </div>
+                      )}
+                      {isFetchingRates && kesEstimates[tier.id] === undefined && (
+                        <div className="text-night-muted text-xs mt-1 opacity-70">Loading rate...</div>
+                      )}
                     </div>
 
                     <ul className="space-y-3 mb-6">
@@ -173,7 +209,7 @@ const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, currentTie
         {/* Footer */}
         <div className="p-4 border-t border-night-muted/20 shrink-0 text-center">
           <p className="text-night-muted text-xs">
-            Secure payments powered by IntaSend. Cancel anytime from Settings.
+            Secure payments powered by IntaSend. One-time purchase. No automatic renewals.
           </p>
         </div>
       </div>

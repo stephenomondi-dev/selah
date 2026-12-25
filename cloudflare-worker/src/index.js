@@ -634,17 +634,25 @@ async function handleBillingRates(request, env) {
       fxRate = parseFloat(env.USD_TO_KES_FALLBACK);
     }
 
-    // Return USD prices (one-time payments)
+    // Return USD prices (one-time payments) and FX rate for display
     const tierPricesUSD = {
       'starter': 7,    // $7 USD one-time
       'pro': 23,       // $23 USD one-time
       'lifetime': 145, // $145 USD one-time
     };
 
+    // Calculate KES estimates for display
+    const kesEstimates = {};
+    for (const [tier, usdPrice] of Object.entries(tierPricesUSD)) {
+      kesEstimates[tier] = Math.round(usdPrice * fxRate);
+    }
+
     return new Response(
       JSON.stringify({
         currency: 'USD',
         usd_amounts: tierPricesUSD,
+        fx_rate: fxRate,
+        kes_estimates: kesEstimates,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
