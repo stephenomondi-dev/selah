@@ -21,6 +21,10 @@ CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_created_at ON public.admin_audit
 -- Enable RLS
 ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;
 
+-- Drop existing policies if they exist
+DROP POLICY IF EXISTS "Service role can insert audit logs" ON public.admin_audit_logs;
+DROP POLICY IF EXISTS "Service role can read audit logs" ON public.admin_audit_logs;
+
 -- Allow service role to insert
 CREATE POLICY "Service role can insert audit logs" ON public.admin_audit_logs
   FOR INSERT WITH CHECK (true);
