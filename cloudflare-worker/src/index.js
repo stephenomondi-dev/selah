@@ -727,14 +727,44 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in KES major currency unit)
-    const tierPrices = {
+    // Lock to live mode only - reject sandbox keys
+    if (!publishableKey.startsWith('ISPubKey_live_')) {
+      console.error('Sandbox keys not allowed - live mode only');
+      return new Response(
+        JSON.stringify({ error: 'Live mode only - sandbox keys (ISPubKey_test) are not allowed' }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Define prices per tier (in USD major currency unit)
+    const tierPricesUSD = {
       'starter': 4.99,
       'pro': 14.99,
       'lifetime': 99.99,
     };
 
-    const amount = tierPrices[targetTier] || tierPrices['starter'];
+    // Fetch current USD to KES rate
+    let fxRate = parseFloat(env.USD_TO_KES_FALLBACK || '130');
+    try {
+      const fxResponse = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
+      if (fxResponse.ok) {
+        const fxData = await fxResponse.json();
+        if (fxData.rates && fxData.rates.KES) {
+          fxRate = fxData.rates.KES;
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch FX rate, using fallback:', error);
+    }
+
+    const usdPrice = tierPricesUSD[targetTier] || tierPricesUSD['starter'];
+    const kesAmount = Math.round(usdPrice * fxRate);
+
+    console.log('Currency conversion:', {
+      usdPrice,
+      fxRate,
+      kesAmount,
+    });
 
     console.log('Creating IntaSend checkout:', {
       userId,
@@ -744,16 +774,10 @@ async function handleBillingCheckout(request, env) {
     });
 
     // Create IntaSend checkout using correct API format
-    // IntaSend requires amount in major currency unit
-    // Server-side checkout includes public_key
-    // Use sandbox URL for test keys, live URL for production keys
-    const isSandbox = publishableKey && publishableKey.startsWith('ISPubKey_test');
-    const intasendUrl = isSandbox
-      ? 'https://sandbox.intasend.com/api/v1/checkout/'
-      : 'https://payment.intasend.com/api/v1/checkout/';
+    // Live mode only - no sandbox fallback
+    const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
     const payload = {
-      public_key: publishableKey,
-      amount: amount,
+      amount: kesAmount,
       currency: 'KES',
       email: tokenVerification.email,
       first_name: tokenVerification.email?.split('@')[0] || 'User',
@@ -774,6 +798,7 @@ async function handleBillingCheckout(request, env) {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'Authorization': `Bearer ${secretKey}`,
+        'X-IntaSend-Public-API-Key': publishableKey,
       },
       body: JSON.stringify(payload),
     });
@@ -816,6 +841,7 @@ async function handleBillingCheckout(request, env) {
         currency_value: payload.currency,
         amount_type: typeof payload.amount,
         amount_value: payload.amount,
+        fx_rate: fxRate,
         request_url: intasendUrl,
       };
 
