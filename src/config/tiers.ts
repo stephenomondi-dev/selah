@@ -128,7 +128,7 @@ export const TIERS: Record<TierId, TierConfig> = {
     streakTracking: 'full',
     requiresPayment: true,
     features: [
-      '1,500 credits per month (recurring)',
+      '1,500 monthly credit allowance (no subscription)',
       'All Pro features included',
       'One-time payment',
       'No subscription ever',

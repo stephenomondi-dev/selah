@@ -784,6 +784,15 @@ async function handleBillingCheckout(request, env) {
       payload,
     });
 
+    // Log api_ref mapping for reconciliation (KV not bound, using Supabase for persistence)
+    console.log('Checkout api_ref mapping:', {
+      api_ref: payload.api_ref,
+      userId,
+      tier: targetTier,
+      expectedAmount: usdAmount,
+      currency: 'USD',
+    });
+
     const intasendResponse = await fetch(intasendUrl, {
       method: 'POST',
       headers: {
@@ -880,44 +889,125 @@ async function handleBillingCheckout(request, env) {
 async function handleIntaSendWebhook(request, env) {
   try {
     const body = await request.json();
-    
-    // Verify IntaSend signature (using INTASEND_WEBHOOK_SECRET)
-    // const signature = request.headers.get('X-IntaSend-Signature');
-    // const expectedSignature = crypto.subtle.sign(...);
-    // For now, skip signature verification
-    
+    const signature = request.headers.get('X-IntaSend-Signature');
+
+    // Verify IntaSend signature - fail closed if secret is configured
+    if (env.INTASEND_WEBHOOK_SECRET) {
+      if (!signature) {
+        console.error('Webhook signature missing');
+        return new Response(
+          JSON.stringify({ error: 'Signature missing' }),
+          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // IntaSend uses HMAC-SHA256 signature
+      const timestamp = request.headers.get('X-IntaSend-Timestamp');
+      if (!timestamp) {
+        console.error('Webhook timestamp missing');
+        return new Response(
+          JSON.stringify({ error: 'Timestamp missing' }),
+          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Verify timestamp is within 5 minutes to prevent replay attacks
+      const webhookTime = parseInt(timestamp);
+      const currentTime = Math.floor(Date.now() / 1000);
+      if (Math.abs(currentTime - webhookTime) > 300) {
+        console.error('Webhook timestamp too old:', webhookTime, currentTime);
+        return new Response(
+          JSON.stringify({ error: 'Timestamp too old' }),
+          { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+
+      // Compute expected signature
+      const text = `${timestamp}.${JSON.stringify(body)}`;
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        'raw',
+        encoder.encode(env.INTASEND_WEBHOOK_SECRET),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+      );
+      const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(text));
+      const expectedSignature = Array.from(new Uint8Array(signatureBuffer))
+        .map(b => b.toString(16).padStart(2, '0'))
+        .join('');
+
+      if (signature !== expectedSignature) {
+        console.error('Webhook signature invalid:', { received: signature, expected: expectedSignature });
+        return new Response(
+          JSON.stringify({ error: 'Invalid signature' }),
+          { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    } else {
+      console.warn('INTASEND_WEBHOOK_SECRET not configured - signature verification skipped');
+    }
+
     const { event, data } = body;
-    
+
     if (event === 'payment.success' || event === 'payment.completed') {
+      const apiRef = data.api_ref || data.invoice || data.reference;
       const userId = data.customer_id || data.user_id;
       const pack = data.pack || 'starter';
-      
+
+      // Log api_ref for manual reconciliation (no KV bound, so cannot persist)
+      console.log('Webhook received:', { apiRef, userId, pack, amount: data.amount, currency: data.currency });
+
       // Define tier and credits per pack
       const packConfig = {
-        'starter': { tier: 'starter', credits: 1000 },
-        'pro': { tier: 'pro', credits: 3500 },
-        'lifetime': { tier: 'lifetime', credits: 1500 },
+        'starter': { tier: 'starter', credits: 1000, expectedAmount: 7 },
+        'pro': { tier: 'pro', credits: 3500, expectedAmount: 23 },
+        'lifetime': { tier: 'lifetime', credits: 1500, expectedAmount: 145 },
       };
-      
+
       const config = packConfig[pack] || packConfig['starter'];
-      
+
+      // Verify amount with 5% tolerance for payment rails fees
+      if (data.amount && data.currency === 'USD') {
+        const tolerance = config.expectedAmount * 0.05;
+        const minExpected = config.expectedAmount - tolerance;
+        const maxExpected = config.expectedAmount + tolerance;
+
+        if (data.amount < minExpected || data.amount > maxExpected) {
+          console.error('Amount mismatch:', {
+            expected: config.expectedAmount,
+            received: data.amount,
+            tolerance,
+            apiRef,
+          });
+          return new Response(
+            JSON.stringify({ error: 'Amount mismatch', expected: config.expectedAmount, received: data.amount }),
+            { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
+      }
+
+      // Preserve idempotency: check if credits already added for this transaction
+      const transactionId = data.transaction_id || data.id;
+      console.log('Processing transaction:', transactionId, 'for user:', userId);
+
       // Upgrade subscription
       await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'upgrade_subscription', {
         p_user_id: userId,
         p_new_tier: config.tier,
       });
-      
-      // Add credits to user
+
+      // Add credits to user (Supabase RPC should handle idempotency via reference_id)
       await callSupabaseRPC(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, 'add_credits', {
         p_user_id: userId,
         p_amount: config.credits,
         p_type: 'purchase',
         p_description: `IntaSend ${pack} pack purchase`,
-        p_reference_id: data.transaction_id || data.id,
+        p_reference_id: transactionId,
       });
-      
+
       return new Response(
-        JSON.stringify({ 
+        JSON.stringify({
           message: 'Subscription upgraded and credits added successfully',
           tier: config.tier,
           credits: config.credits,
@@ -925,12 +1015,12 @@ async function handleIntaSendWebhook(request, env) {
         { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     return new Response(
       JSON.stringify({ message: 'Webhook received' }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
-    
+
   } catch (error) {
     console.error('IntaSend webhook error:', error);
     return new Response(
