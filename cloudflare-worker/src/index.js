@@ -314,6 +314,425 @@ async function sendVerificationEmail(email, verificationUrl, apiKey) {
 }
 
 /**
+ * Verify admin access (only stephenomondi1111@gmail.com)
+ */
+async function verifyAdminAccess(token, supabaseUrl, supabaseJwtSecret) {
+  try {
+    const tokenVerification = await verifySupabaseToken(token, supabaseUrl, supabaseJwtSecret);
+    if (!tokenVerification.valid) {
+      return { valid: false, error: 'Invalid token' };
+    }
+
+    if (tokenVerification.email !== 'stephenomondi1111@gmail.com') {
+      return { valid: false, error: 'Not authorized' };
+    }
+
+    return { valid: true, userId: tokenVerification.userId, email: tokenVerification.email };
+  } catch (error) {
+    console.error('Admin verification error:', error);
+    return { valid: false, error: error.message };
+  }
+}
+
+/**
+ * Send admin action notification email via Brevo
+ */
+async function sendAdminActionEmail(env, targetEmail, action, reason) {
+  try {
+    const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': env.BREVO_API_KEY,
+      },
+      body: JSON.stringify({
+        sender: {
+          name: 'Selah',
+          email: env.BREVO_SENDER_EMAIL,
+        },
+        to: [{ email: targetEmail }],
+        subject: `Account Action: ${action}`,
+        htmlContent: `
+          <html>
+            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+              <h2 style="color: #E2B857;">Account Action Notification</h2>
+              <p>Your Selah account has been updated.</p>
+              <p><strong>Action:</strong> ${action}</p>
+              ${reason ? `<p><strong>Reason:</strong> ${reason}</p>` : ''}
+              <p>If you have any questions, please contact support.</p>
+              <p>Blessings,<br>The Selah Team</p>
+            </body>
+          </html>
+        `,
+        textContent: `Account Action: ${action}\n${reason ? `Reason: ${reason}\n` : ''}\nIf you have any questions, please contact support.\n\nBlessings,\nThe Selah Team`,
+      }),
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error('Brevo email error:', data);
+      return { success: false, error: data.message || 'Failed to send email' };
+    }
+
+    return { success: true, messageId: data.messageId };
+  } catch (error) {
+    console.error('Email send error:', error);
+    return { success: false, error: error.message };
+  }
+}
+
+/**
+ * Log admin action to audit log
+ */
+async function logAdminAction(env, adminEmail, action, targetUserId, targetUserEmail, reason, metadata, emailResult) {
+  try {
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/admin_audit_logs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+        'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+      body: JSON.stringify({
+        admin_email: adminEmail,
+        action,
+        target_user_id: targetUserId,
+        target_user_email: targetUserEmail,
+        reason,
+        metadata,
+        email_sent: emailResult.success,
+        email_message_id: emailResult.messageId || null,
+        email_error: emailResult.error || null,
+      }),
+    });
+
+    if (!response.ok) {
+      console.error('Failed to log admin action:', await response.text());
+    }
+  } catch (error) {
+    console.error('Admin log error:', error);
+  }
+}
+
+/**
+ * Handle GET /api/admin/accounts
+ */
+async function handleAdminAccounts(request, env) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return new Response(JSON.stringify({ error: 'Missing authorization' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const token = authHeader.substring(7);
+    const adminCheck = await verifyAdminAccess(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    if (!adminCheck.valid) {
+      return new Response(JSON.stringify({ error: adminCheck.error }), { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    // Fetch all accounts from Supabase
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/users?select=id,email,full_name,subscription,subscription_status,credit_balance,created_at,last_sign_in_at,is_suspended&order=created_at.desc`, {
+      headers: {
+        'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+        'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch accounts');
+    }
+
+    const accounts = await response.json();
+
+    return new Response(
+      JSON.stringify({ accounts }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Admin accounts error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Failed to fetch accounts', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
+ * Handle GET /api/admin/payments
+ */
+async function handleAdminPayments(request, env) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return new Response(JSON.stringify({ error: 'Missing authorization' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const token = authHeader.substring(7);
+    const adminCheck = await verifyAdminAccess(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    if (!adminCheck.valid) {
+      return new Response(JSON.stringify({ error: adminCheck.error }), { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    // Fetch all payments from Supabase
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/payments?select=*,users(email)&order=created_at.desc`, {
+      headers: {
+        'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+        'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch payments');
+    }
+
+    const payments = await response.json();
+
+    // Format with user email
+    const formattedPayments = payments.map(p => ({
+      id: p.id,
+      user_id: p.user_id,
+      user_email: p.users?.email || 'unknown',
+      api_ref: p.api_ref,
+      transaction_id: p.transaction_id,
+      amount: p.amount,
+      currency: p.currency,
+      status: p.status,
+      created_at: p.created_at,
+    }));
+
+    return new Response(
+      JSON.stringify({ payments: formattedPayments }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Admin payments error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Failed to fetch payments', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
+ * Handle GET /api/admin/audit-logs
+ */
+async function handleAdminAuditLogs(request, env) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return new Response(JSON.stringify({ error: 'Missing authorization' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const token = authHeader.substring(7);
+    const adminCheck = await verifyAdminAccess(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    if (!adminCheck.valid) {
+      return new Response(JSON.stringify({ error: adminCheck.error }), { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    // Fetch audit logs from Supabase
+    const response = await fetch(`${env.SUPABASE_URL}/rest/v1/admin_audit_logs?order=created_at.desc&limit=100`, {
+      headers: {
+        'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+        'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    });
+
+    if (!response.ok) {
+      throw new Error('Failed to fetch audit logs');
+    }
+
+    const logs = await response.json();
+
+    return new Response(
+      JSON.stringify({ logs }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Admin audit logs error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Failed to fetch audit logs', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
+ * Handle POST /api/admin/account-action
+ */
+async function handleAdminAccountAction(request, env) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return new Response(JSON.stringify({ error: 'Missing authorization' }), { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const token = authHeader.substring(7);
+    const adminCheck = await verifyAdminAccess(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
+    if (!adminCheck.valid) {
+      return new Response(JSON.stringify({ error: adminCheck.error }), { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const body = await request.json();
+    const { user_id, action, reason } = body;
+
+    if (!user_id || !action) {
+      return new Response(JSON.stringify({ error: 'Missing user_id or action' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    // Fetch target user
+    const userResponse = await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}&select=*`, {
+      headers: {
+        'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+        'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+      },
+    });
+
+    if (!userResponse.ok) {
+      throw new Error('Failed to fetch user');
+    }
+
+    const users = await userResponse.json();
+    if (!users || users.length === 0) {
+      return new Response(JSON.stringify({ error: 'User not found' }), { status: 404, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    const targetUser = users[0];
+    let result = { success: true, message: 'Action completed' };
+
+    // Execute action
+    switch (action) {
+      case 'suspend':
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ is_suspended: true }),
+        });
+        break;
+
+      case 'unsuspend':
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ is_suspended: false }),
+        });
+        break;
+
+      case 'revoke_sessions':
+        // In a real implementation, this would invalidate JWT tokens
+        // For now, we'll just log it
+        result.message = 'Sessions revoked (requires additional JWT revocation setup)';
+        break;
+
+      case 'add_credits':
+        const creditsToAdd = body.credits || 100;
+        const newBalance = (targetUser.credit_balance || 0) + creditsToAdd;
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ credit_balance: newBalance }),
+        });
+        result.message = `Added ${creditsToAdd} credits`;
+        break;
+
+      case 'remove_credits':
+        const creditsToRemove = body.credits || 100;
+        const newBalanceRemove = Math.max(0, (targetUser.credit_balance || 0) - creditsToRemove);
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ credit_balance: newBalanceRemove }),
+        });
+        result.message = `Removed ${creditsToRemove} credits`;
+        break;
+
+      case 'change_tier':
+        const newTier = body.tier || 'trial';
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ subscription: newTier }),
+        });
+        result.message = `Changed tier to ${newTier}`;
+        break;
+
+      case 'soft_delete':
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+          body: JSON.stringify({ deleted_at: new Date().toISOString() }),
+        });
+        result.message = 'Account soft deleted';
+        break;
+
+      case 'hard_delete':
+        await fetch(`${env.SUPABASE_URL}/rest/v1/users?id=eq.${user_id}`, {
+          method: 'DELETE',
+          headers: {
+            'apikey': env.SUPABASE_SERVICE_ROLE_KEY,
+            'Authorization': `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+          },
+        });
+        result.message = 'Account permanently deleted';
+        break;
+
+      default:
+        return new Response(JSON.stringify({ error: 'Unknown action' }), { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } });
+    }
+
+    // Send email notification
+    const emailResult = await sendAdminActionEmail(env, targetUser.email, action, reason);
+
+    // Log audit
+    await logAdminAction(
+      env,
+      adminCheck.email,
+      action,
+      user_id,
+      targetUser.email,
+      reason,
+      { credits: body.credits, tier: body.tier },
+      emailResult
+    );
+
+    return new Response(
+      JSON.stringify({ ...result, email_sent: emailResult.success, email_error: emailResult.error }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Admin account action error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Action failed', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
  * Handle OPTIONS request (CORS preflight)
  */
 function handleOptions() {
@@ -1677,7 +2096,24 @@ export default {
     if (path === '/auth/resend-verification' && request.method === 'POST') {
       return handleResendVerification(request, env);
     }
-    
+
+    // Admin endpoints
+    if (path === '/api/admin/accounts' && request.method === 'GET') {
+      return handleAdminAccounts(request, env);
+    }
+
+    if (path === '/api/admin/payments' && request.method === 'GET') {
+      return handleAdminPayments(request, env);
+    }
+
+    if (path === '/api/admin/audit-logs' && request.method === 'GET') {
+      return handleAdminAuditLogs(request, env);
+    }
+
+    if (path === '/api/admin/account-action' && request.method === 'POST') {
+      return handleAdminAccountAction(request, env);
+    }
+
     // Serve static assets for non-API GET requests
     if (request.method === 'GET' && env.ASSETS) {
       return env.ASSETS.fetch(request);

@@ -13,6 +13,7 @@ import Journal from './pages/Journal'
 import Landing from './pages/Landing'
 import Terms from './pages/Terms'
 import Privacy from './pages/Privacy'
+import Admin from './pages/Admin'
 import ContactModal from './components/ContactModal'
 
 const SettingsModal = lazy(() => import('./components/SettingsModal'))
@@ -161,6 +162,11 @@ const AppContent: React.FC = () => {
 
   if (currentPath === '/privacy' || currentPath === '#/privacy') {
     return <Privacy />
+  }
+
+  // Handle admin portal (has its own auth check)
+  if (currentPath === '/admin' || currentPath === '#/admin') {
+    return <Admin />
   }
 
   // Show landing page if not authenticated
