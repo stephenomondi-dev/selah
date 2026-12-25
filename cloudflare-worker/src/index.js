@@ -871,8 +871,8 @@ async function handleBillingCheckout(request, env) {
       JSON.stringify({
         url: intasendData.url || intasendData.checkout_url,
         tier: targetTier,
-        amount: amount,
-        amount_display: amount.toFixed(2) + ' KES',
+        amount: kesAmount,
+        amount_display: kesAmount + ' KES',
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
