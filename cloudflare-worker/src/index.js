@@ -770,13 +770,14 @@ async function handleBillingCheckout(request, env) {
       userId,
       email: tokenVerification.email,
       tier: targetTier,
-      amount,
+      kesAmount,
     });
 
     // Create IntaSend checkout using correct API format
     // Live mode only - no sandbox fallback
     const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
     const payload = {
+      public_key: publishableKey,
       amount: kesAmount,
       currency: 'KES',
       email: tokenVerification.email,
@@ -797,7 +798,6 @@ async function handleBillingCheckout(request, env) {
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
-        'Authorization': `Bearer ${secretKey}`,
         'X-IntaSend-Public-API-Key': publishableKey,
       },
       body: JSON.stringify(payload),
