@@ -776,12 +776,16 @@ async function handleBillingCheckout(request, env) {
     // Create IntaSend checkout using correct API format
     // Live mode only - no sandbox fallback
     const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
+    // Sanitize first_name - remove dots and other invalid characters
+    const rawFirstName = tokenVerification.email?.split('@')[0] || 'User';
+    const firstName = rawFirstName.replace(/[^a-zA-Z0-9_-\s]/g, '_');
+
     const payload = {
       public_key: publishableKey,
       amount: kesAmount,
       currency: 'KES',
       email: tokenVerification.email,
-      first_name: tokenVerification.email?.split('@')[0] || 'User',
+      first_name: firstName,
       last_name: '',
       phone_number: '254700000000', // Required placeholder
       redirect_url: 'https://selah.evalora-studio.workers.dev/app',
