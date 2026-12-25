@@ -634,22 +634,17 @@ async function handleBillingRates(request, env) {
       fxRate = parseFloat(env.USD_TO_KES_FALLBACK);
     }
 
-    // Calculate KES amounts for each tier (must match frontend tiers.ts prices)
-    const tierPrices = {
-      'starter': 9,    // $9 USD
-      'pro': 19,       // $19 USD
-      'lifetime': 99,  // $99 USD
+    // Return USD prices (one-time payments)
+    const tierPricesUSD = {
+      'starter': 7,    // $7 USD one-time
+      'pro': 23,       // $23 USD one-time
+      'lifetime': 145, // $145 USD one-time
     };
-
-    const kesAmounts = {};
-    for (const [tier, usdPrice] of Object.entries(tierPrices)) {
-      kesAmounts[tier] = Math.round(usdPrice * fxRate);
-    }
 
     return new Response(
       JSON.stringify({
-        fx_rate: fxRate,
-        kes_amounts: kesAmounts,
+        currency: 'USD',
+        usd_amounts: tierPricesUSD,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
@@ -736,41 +731,20 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in USD major currency unit - must match frontend tiers.ts)
+    // Define prices per tier (in USD - one-time payments)
     const tierPricesUSD = {
-      'starter': 9,    // $9 USD
-      'pro': 19,       // $19 USD
-      'lifetime': 99,  // $99 USD
+      'starter': 7,    // $7 USD one-time
+      'pro': 23,       // $23 USD one-time
+      'lifetime': 145, // $145 USD one-time
     };
 
-    // Fetch current USD to KES rate
-    let fxRate = parseFloat(env.USD_TO_KES_FALLBACK || '130');
-    try {
-      const fxResponse = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
-      if (fxResponse.ok) {
-        const fxData = await fxResponse.json();
-        if (fxData.rates && fxData.rates.KES) {
-          fxRate = fxData.rates.KES;
-        }
-      }
-    } catch (error) {
-      console.error('Failed to fetch FX rate, using fallback:', error);
-    }
-
-    const usdPrice = tierPricesUSD[targetTier] || tierPricesUSD['starter'];
-    const kesAmount = Math.round(usdPrice * fxRate);
-
-    console.log('Currency conversion:', {
-      usdPrice,
-      fxRate,
-      kesAmount,
-    });
+    const usdAmount = tierPricesUSD[targetTier] || tierPricesUSD['starter'];
 
     console.log('Creating IntaSend checkout:', {
       userId,
       email: tokenVerification.email,
       tier: targetTier,
-      kesAmount,
+      usdAmount,
     });
 
     // Create IntaSend checkout using correct API format
@@ -782,12 +756,17 @@ async function handleBillingCheckout(request, env) {
 
     const payload = {
       public_key: publishableKey,
-      amount: kesAmount,
-      currency: 'KES',
+      amount: usdAmount,
+      currency: 'USD',
       email: tokenVerification.email,
       first_name: firstName,
       last_name: '',
       phone_number: '254700000000', // Required placeholder
+      country: 'US',
+      address: '',
+      city: '',
+      state: '',
+      zipcode: '',
       redirect_url: 'https://selah.evalora-studio.workers.dev/app',
       api_ref: `selah-${userId}-${Date.now()}`,
     };
@@ -845,10 +824,11 @@ async function handleBillingCheckout(request, env) {
         currency_value: payload.currency,
         amount_type: typeof payload.amount,
         amount_value: payload.amount,
-        fx_rate: fxRate,
         request_url: intasendUrl,
+        fallback_available: true,
       };
 
+      // Safe fallback if IntaSend rejects USD
       return new Response(
         JSON.stringify({
           error: 'IntaSend checkout failed',
@@ -871,8 +851,8 @@ async function handleBillingCheckout(request, env) {
       JSON.stringify({
         url: intasendData.url || intasendData.checkout_url,
         tier: targetTier,
-        amount: kesAmount,
-        amount_display: kesAmount + ' KES',
+        amount: usdAmount,
+        amount_display: '$' + usdAmount + ' USD',
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

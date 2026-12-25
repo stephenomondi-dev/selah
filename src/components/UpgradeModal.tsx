@@ -12,34 +12,6 @@ interface UpgradeModalProps {
 const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, currentTier }) => {
   const [isStartingCheckout, setIsStartingCheckout] = useState(false)
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
-  const [kesAmounts, setKesAmounts] = useState<Partial<Record<TierId, number>>>({})
-  const [fxRate, setFxRate] = useState<number | null>(null)
-  const [isFetchingRates, setIsFetchingRates] = useState(false)
-
-  // Fetch FX rates when modal opens
-  React.useEffect(() => {
-    if (isOpen) {
-      const fetchRates = async () => {
-        setIsFetchingRates(true)
-        try {
-          const apiBase = import.meta.env.VITE_API_URL
-          const res = await fetch(`${apiBase}/api/billing/rates`)
-
-          if (res.ok) {
-            const data = await res.json()
-            setKesAmounts(data.kes_amounts)
-            setFxRate(data.fx_rate)
-          }
-        } catch (e) {
-          console.error('Failed to fetch FX rates:', e)
-        } finally {
-          setIsFetchingRates(false)
-        }
-      }
-
-      fetchRates()
-    }
-  }, [isOpen])
 
   const handleCheckout = async (tierId: TierId) => {
     setIsStartingCheckout(true)
@@ -168,15 +140,6 @@ const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, currentTie
                     <div className="mb-6">
                       <span className="text-3xl font-display font-semibold text-night-gold">{tier.price}</span>
                       <span className="text-night-muted text-sm ml-2">{tier.period}</span>
-                      {kesAmounts[tier.id] !== undefined && (
-                        <div className="text-night-muted text-xs mt-1">
-                          ≈ KES {kesAmounts[tier.id]!.toLocaleString()}
-                          {fxRate && <span className="ml-1 opacity-70">({fxRate.toFixed(2)} KES/USD)</span>}
-                        </div>
-                      )}
-                      {isFetchingRates && kesAmounts[tier.id] === undefined && (
-                        <div className="text-night-muted text-xs mt-1">Loading rate...</div>
-                      )}
                     </div>
 
                     <ul className="space-y-3 mb-6">
