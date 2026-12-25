@@ -746,7 +746,11 @@ async function handleBillingCheckout(request, env) {
     // Create IntaSend checkout using correct API format
     // IntaSend requires amount in major currency unit
     // Server-side checkout includes public_key
-    const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
+    // Use sandbox URL for test keys, live URL for production keys
+    const isSandbox = publishableKey && publishableKey.startsWith('ISPubKey_test');
+    const intasendUrl = isSandbox
+      ? 'https://sandbox.intasend.com/api/v1/checkout/'
+      : 'https://payment.intasend.com/api/v1/checkout/';
     const payload = {
       public_key: publishableKey,
       amount: amount,
@@ -799,6 +803,22 @@ async function handleBillingCheckout(request, env) {
         body: errorText,
         json: errorJson,
       });
+
+      // Diagnostic fields
+      const diagnostics = {
+        raw_response: errorText.substring(0, 500),
+        intasend_content_type: intasendResponse.headers.get('content-type'),
+        intasend_www_authenticate: intasendResponse.headers.get('www-authenticate'),
+        intasend_request_id: intasendResponse.headers.get('x-request-id') || intasendResponse.headers.get('request-id'),
+        publishableKey_non_empty: !!publishableKey,
+        publishableKey_prefix: publishableKey ? publishableKey.substring(0, 8) + '...' : 'none',
+        currency_type: typeof payload.currency,
+        currency_value: payload.currency,
+        amount_type: typeof payload.amount,
+        amount_value: payload.amount,
+        request_url: intasendUrl,
+      };
+
       return new Response(
         JSON.stringify({
           error: 'IntaSend checkout failed',
@@ -808,6 +828,7 @@ async function handleBillingCheckout(request, env) {
           responseHeaders,
           details: errorText,
           json: errorJson,
+          diagnostics,
         }),
         { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
