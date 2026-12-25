@@ -727,11 +727,11 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in KES cents - smallest currency unit)
+    // Define prices per tier (in KES major currency unit)
     const tierPrices = {
-      'starter': 499,   // 4.99 KES in cents
-      'pro': 1499,     // 14.99 KES in cents
-      'lifetime': 9999, // 99.99 KES in cents
+      'starter': 4.99,
+      'pro': 14.99,
+      'lifetime': 99.99,
     };
 
     const amount = tierPrices[targetTier] || tierPrices['starter'];
@@ -744,10 +744,11 @@ async function handleBillingCheckout(request, env) {
     });
 
     // Create IntaSend checkout using correct API format
-    // IntaSend requires amount in smallest currency unit (cents)
-    // Server-side checkout does NOT include public_key
+    // IntaSend requires amount in major currency unit
+    // Server-side checkout includes public_key
     const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
     const payload = {
+      public_key: publishableKey,
       amount: amount,
       currency: 'KES',
       email: tokenVerification.email,
