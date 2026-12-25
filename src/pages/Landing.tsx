@@ -320,7 +320,12 @@ const Landing: React.FC = () => {
       </header>
 
       {/* Hero Section */}
-      <section className="max-w-6xl mx-auto px-4 py-20 md:py-32 text-center">
+      <section className="max-w-6xl mx-auto px-4 py-20 md:py-32 text-center relative">
+        {/* Ambient glow */}
+        <div className="absolute inset-0 -z-10 overflow-hidden pointer-events-none">
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-night-gold/10 rounded-full blur-3xl"></div>
+          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[400px] h-[400px] bg-night-gold/5 rounded-full blur-2xl"></div>
+        </div>
         <h1 className="font-display text-4xl md:text-6xl font-semibold text-night-gold mb-6">
           A steadier walk with God in the middle of a loud week.
         </h1>
@@ -330,7 +335,7 @@ const Landing: React.FC = () => {
         <div className="flex flex-col sm:flex-row gap-4 justify-center">
           <button
             onClick={() => handleTierSelect('trial')}
-            className="px-8 py-3 bg-night-gold text-white rounded-lg font-medium hover:opacity-90 transition-opacity text-lg"
+            className="px-8 py-3 bg-night-gold text-white rounded-lg font-medium hover:opacity-90 transition-opacity text-lg shadow-lg shadow-night-gold/20"
           >
             Start 3-Day Free Trial
           </button>
@@ -345,16 +350,16 @@ const Landing: React.FC = () => {
       </section>
 
       {/* Selling Points */}
-      <section id="features" className="max-w-6xl mx-auto px-4 py-20 bg-night-surface/50">
+      <section id="features" className="max-w-6xl mx-auto px-4 py-20 bg-night-surface/30">
         <h2 className="font-display text-3xl font-semibold text-night-gold mb-12 text-center">
           Why a daily guide matters
         </h2>
-        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-8">
           {sellingPoints.map((point, index) => (
-            <div key={index} className="bg-night-surface p-6 rounded-2xl border border-night-muted/20">
+            <div key={index} className="bg-night-surface p-6 rounded-2xl border border-night-muted/20 shadow-sm hover:shadow-md hover:border-night-gold/30 transition-all">
               <point.icon className="text-night-gold mb-4" size={32} />
               <h3 className="font-display text-lg font-semibold mb-2">{point.title}</h3>
-              <p className="text-night-muted text-sm">{point.description}</p>
+              <p className="text-night-muted text-sm leading-relaxed">{point.description}</p>
             </div>
           ))}
         </div>
@@ -419,9 +424,13 @@ const Landing: React.FC = () => {
 
       {/* Pricing Section */}
       <section id="pricing" className="max-w-6xl mx-auto px-4 py-20">
-        <h2 className="font-display text-3xl font-semibold text-night-gold mb-4 text-center">
-          Simple, Transparent Pricing
-        </h2>
+        <div className="flex items-center justify-center mb-12">
+          <div className="h-px flex-1 bg-night-muted/20"></div>
+          <h2 className="font-display text-3xl font-semibold text-night-gold mx-8 text-center">
+            Simple, Transparent Pricing
+          </h2>
+          <div className="h-px flex-1 bg-night-muted/20"></div>
+        </div>
         <p className="text-night-muted text-center mb-4 max-w-2xl mx-auto">
           Start free with 100 credits. Upgrade when you're ready for more.
         </p>
@@ -433,7 +442,7 @@ const Landing: React.FC = () => {
             <div
               key={tier.id}
               className={`bg-night-surface p-6 rounded-2xl border ${
-                tier.id === intendedTier ? 'border-night-gold shadow-lg shadow-night-gold/10' : 'border-night-muted/20'
+                tier.id === intendedTier ? 'border-night-gold shadow-lg shadow-night-gold/10' : 'border-night-muted/20 shadow-sm hover:shadow-md hover:border-night-gold/30 transition-all'
               }`}
             >
               <h3 className="font-display text-lg font-semibold mb-2">{tier.name}</h3>

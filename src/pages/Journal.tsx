@@ -341,7 +341,10 @@ const Journal: React.FC = () => {
         </div>
 
         {sortedDates.length === 0 ? (
-          <p className={`text-sm text-center py-4 ${mutedColor}`}>No reckonings yet</p>
+          <div className="text-center py-4">
+            <p className={`text-sm ${mutedColor}`}>No reckonings yet</p>
+            <p className={`text-xs ${mutedColor} mt-1 opacity-70`}>Start with gratitude—small steps build lasting habits.</p>
+          </div>
         ) : (
           <div className="space-y-4 max-h-96 overflow-y-auto">
             {Object.keys(filteredGroupedReckonings).sort((a, b) => new Date(b).getTime() - new Date(a).getTime()).map((date) => (
