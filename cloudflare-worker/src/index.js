@@ -743,7 +743,7 @@ async function handleBillingCheckout(request, env) {
       price,
     });
 
-    // Create IntaSend checkout
+    // Create IntaSend checkout using correct API format
     const intasendResponse = await fetch('https://payment.intasend.com/api/v1/checkout/', {
       method: 'POST',
       headers: {
@@ -752,13 +752,13 @@ async function handleBillingCheckout(request, env) {
       },
       body: JSON.stringify({
         amount: price,
-        currency: 'USD',
+        currency: 'KES',
         email: tokenVerification.email,
         first_name: tokenVerification.email?.split('@')[0] || 'User',
         last_name: '',
         phone_number: '',
         redirect_url: 'https://selah.evalora-studio.workers.dev/app',
-        callback_url: `${env.INTASEND_WEBHOOK_CHALLENGE || 'https://selah-api.evalora-studio.workers.dev'}/api/webhooks/intasend`,
+        webhook_url: `${env.INTASEND_WEBHOOK_CHALLENGE || 'https://selah-api.evalora-studio.workers.dev'}/api/webhooks/intasend`,
         metadata: {
           user_id: userId,
           tier: targetTier,
