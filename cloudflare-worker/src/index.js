@@ -440,7 +440,9 @@ async function handleAdminAccounts(request, env) {
     });
 
     if (!response.ok) {
-      throw new Error('Failed to fetch accounts');
+      const errorText = await response.text();
+      console.error('Supabase accounts fetch error:', response.status, errorText);
+      throw new Error(`Failed to fetch accounts: ${errorText}`);
     }
 
     const accounts = await response.json();
@@ -483,7 +485,9 @@ async function handleAdminPayments(request, env) {
     });
 
     if (!response.ok) {
-      throw new Error('Failed to fetch payments');
+      const errorText = await response.text();
+      console.error('Supabase payments fetch error:', response.status, errorText);
+      throw new Error(`Failed to fetch payments: ${errorText}`);
     }
 
     const payments = await response.json();
@@ -539,7 +543,9 @@ async function handleAdminAuditLogs(request, env) {
     });
 
     if (!response.ok) {
-      throw new Error('Failed to fetch audit logs');
+      const errorText = await response.text();
+      console.error('Supabase audit logs fetch error:', response.status, errorText);
+      throw new Error(`Failed to fetch audit logs: ${errorText}`);
     }
 
     const logs = await response.json();
@@ -589,7 +595,9 @@ async function handleAdminAccountAction(request, env) {
     });
 
     if (!userResponse.ok) {
-      throw new Error('Failed to fetch user');
+      const errorText = await userResponse.text();
+      console.error('Supabase user fetch error:', userResponse.status, errorText);
+      throw new Error(`Failed to fetch user: ${errorText}`);
     }
 
     const users = await userResponse.json();
