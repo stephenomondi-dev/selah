@@ -1,8 +1,10 @@
 ﻿import React, { useState, useRef, useEffect } from 'react'
-import { X, Download, Upload, Trash2, RotateCcw, Database, Sparkles, AlertTriangle, Calendar, Bell, Loader2, Check, CreditCard } from 'lucide-react'
+import { X, Download, Upload, Trash2, RotateCcw, Database, Sparkles, AlertTriangle, Calendar, Bell, Loader2, Check, CreditCard, Crown } from 'lucide-react'
 import { useApp } from '../context/AppContext'
 import { supabase } from '../lib/supabase';
 import ConfirmModal from './ConfirmModal'
+import UpgradeModal from './UpgradeModal'
+import { TIERS, type TierId } from '../config/tiers'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -10,14 +12,14 @@ interface SettingsModalProps {
 }
 
 const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
-  const { exportData, importData, resetData, theme, groqSettings, setGroqSettings, sabbathSettings, setSabbathSettings, toggleSabbathMode } = useApp()
+  const { exportData, importData, resetData, theme, groqSettings, setGroqSettings, sabbathSettings, setSabbathSettings, toggleSabbathMode, userStatus } = useApp()
   const [importText, setImportText] = useState('')
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [model, setModel] = useState(groqSettings.model)
   const [showConfirm, setShowConfirm] = useState(false)
   const [confirmAction, setConfirmAction] = useState<'clear' | 'reset' | null>(null)
-  const [activeTab, setActiveTab] = useState<'backup' | 'ai' | 'sabbath' | 'danger'>('backup')
+  const [activeTab, setActiveTab] = useState<'backup' | 'ai' | 'sabbath' | 'subscription' | 'danger'>('backup')
   const [sabbathEnabled, setSabbathEnabled] = useState(sabbathSettings?.enabled || false)
   const [fridayHour, setFridayHour] = useState(sabbathSettings?.fridaySunsetHour || 18)
   const [fridayMinute, setFridayMinute] = useState(sabbathSettings?.fridaySunsetMinute || 0)
@@ -32,6 +34,7 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const [savedGroq, setSavedGroq] = useState(false)
   const [savedSabbath, setSavedSabbath] = useState(false)
   const [isStartingCheckout, setIsStartingCheckout] = useState(false)
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
 
   const hasUnsavedSabbathChanges = sabbathEnabled !== (sabbathSettings?.enabled || false) ||
     fridayHour !== (sabbathSettings?.fridaySunsetHour || 18) ||
@@ -224,6 +227,17 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
           >
             <Calendar size={16} className="inline mr-1" />
             Sabbath
+          </button>
+          <button
+            onClick={() => setActiveTab('subscription')}
+            className={`flex-1 p-3 text-sm font-medium border-b-2 transition-colors ${
+              activeTab === 'subscription'
+                ? `border-night-gold dark:border-night-gold border-day-gold ${goldColor}`
+                : `border-transparent ${mutedColor} hover:text-night-text dark:hover:text-night-text hover:text-day-ink`
+            }`}
+          >
+            <Crown size={16} className="inline mr-1" />
+            Subscription
           </button>
           <button
             onClick={() => setActiveTab('danger')}
@@ -488,6 +502,51 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
             </div>
           )}
 
+          {activeTab === 'subscription' && (
+            <div className="space-y-3">
+              <div className={`p-4 rounded-lg ${inputBg} border ${borderColor}`}>
+                <div className="flex items-center justify-between mb-3">
+                  <span className={`text-sm font-medium ${textColor}`}>Current Plan</span>
+                  {userStatus ? (
+                    <span className={`text-xs font-medium px-2 py-1 rounded-full ${
+                      userStatus.subscription === 'lifetime' ? 'bg-purple-500/20 text-purple-400' :
+                      userStatus.subscription === 'pro' ? 'bg-night-gold/20 text-night-gold' :
+                      'bg-blue-500/20 text-blue-400'
+                    }`}>
+                      {TIERS[userStatus.subscription as TierId]?.displayName || userStatus.subscription}
+                    </span>
+                  ) : (
+                    <span className={`text-xs ${mutedColor}`}>Loading...</span>
+                  )}
+                </div>
+                {userStatus && (
+                  <div className="space-y-2 text-xs">
+                    <div className="flex justify-between">
+                      <span className={mutedColor}>Status</span>
+                      <span className={textColor}>{userStatus.subscription_status === 'active' ? 'Active' : userStatus.subscription_status}</span>
+                    </div>
+                    {userStatus.subscription !== 'lifetime' && userStatus.trial_ends_at && (
+                      <div className="flex justify-between">
+                        <span className={mutedColor}>Trial Ends</span>
+                        <span className={textColor}>{new Date(userStatus.trial_ends_at).toLocaleDateString()}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              <button
+                onClick={() => setUpgradeOpen(true)}
+                className="w-full flex items-center justify-center gap-2 p-3 bg-night-gold dark:bg-night-gold bg-day-gold text-white rounded-lg hover:opacity-90 transition-opacity"
+              >
+                <Crown size={18} />
+                Upgrade Plan
+              </button>
+              <p className={`text-xs ${mutedColor}`}>
+                Upgrade to Pro or Lifetime for unlimited scripture memory, advanced AI features, and priority support.
+              </p>
+            </div>
+          )}
+
           {activeTab === 'danger' && (
             <div className="space-y-3">
               <p className={`text-sm ${mutedColor}`}>
@@ -514,6 +573,11 @@ const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
         confirmText={confirmAction === 'clear' ? 'Clear All' : 'Reset'}
         variant="danger"
         theme={theme}
+      />
+      <UpgradeModal
+        isOpen={upgradeOpen}
+        onClose={() => setUpgradeOpen(false)}
+        currentTier={userStatus?.subscription}
       />
     </div>
   )
