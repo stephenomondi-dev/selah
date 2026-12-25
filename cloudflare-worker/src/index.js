@@ -727,11 +727,11 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in KES - IntaSend requires KES)
+    // Define prices per tier (in KES - major currency unit)
     const tierPrices = {
-      'starter': 499,  // 4.99 KES in cents
-      'pro': 1499,    // 14.99 KES in cents
-      'lifetime': 9999, // 99.99 KES in cents
+      'starter': 4.99,
+      'pro': 14.99,
+      'lifetime': 99.99,
     };
 
     const amount = tierPrices[targetTier] || tierPrices['starter'];
@@ -744,27 +744,33 @@ async function handleBillingCheckout(request, env) {
     });
 
     // Create IntaSend checkout using correct API format
-    // IntaSend requires amount in smallest currency unit (cents)
-    const intasendResponse = await fetch('https://payment.intasend.com/api/v1/checkout/', {
+    // IntaSend uses amount in major currency unit (e.g., 4.99, not 499)
+    const intasendUrl = 'https://payment.intasend.com/api/v1/checkout/';
+    const payload = {
+      public_key: publishableKey,
+      amount: amount,
+      currency: 'KES',
+      email: tokenVerification.email,
+      first_name: tokenVerification.email?.split('@')[0] || 'User',
+      last_name: '',
+      phone_number: '',
+      redirect_url: 'https://selah.evalora-studio.workers.dev/app',
+      api_ref: `selah-${userId}-${Date.now()}`,
+    };
+
+    console.log('IntaSend request:', {
+      url: intasendUrl,
+      payload: { ...payload, public_key: publishableKey?.substring(0, 8) + '...' },
+    });
+
+    const intasendResponse = await fetch(intasendUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'Accept': 'application/json',
         'Authorization': `Bearer ${secretKey}`,
       },
-      body: JSON.stringify({
-        amount: amount,
-        currency: 'KES',
-        email: tokenVerification.email,
-        first_name: tokenVerification.email?.split('@')[0] || 'User',
-        last_name: '',
-        phone_number: '',
-        redirect_url: 'https://selah.evalora-studio.workers.dev/app',
-        webhook_url: `${env.INTASEND_WEBHOOK_CHALLENGE || 'https://selah-api.evalora-studio.workers.dev'}/api/webhooks/intasend`,
-        metadata: {
-          user_id: userId,
-          tier: targetTier,
-        },
-      }),
+      body: JSON.stringify(payload),
     });
 
     console.log('IntaSend response status:', intasendResponse.status);
@@ -777,9 +783,18 @@ async function handleBillingCheckout(request, env) {
       } catch (e) {
         // Not JSON, keep as text
       }
+
+      // Log response headers
+      const responseHeaders = {};
+      intasendResponse.headers.forEach((value, key) => {
+        responseHeaders[key] = value;
+      });
+
       console.error('IntaSend checkout error:', {
+        requestUrl: intasendUrl,
         status: intasendResponse.status,
         statusText: intasendResponse.statusText,
+        responseHeaders,
         body: errorText,
         json: errorJson,
       });
@@ -788,6 +803,8 @@ async function handleBillingCheckout(request, env) {
           error: 'IntaSend checkout failed',
           status: intasendResponse.status,
           statusText: intasendResponse.statusText,
+          requestUrl: intasendUrl,
+          responseHeaders,
           details: errorText,
           json: errorJson,
         }),
@@ -803,7 +820,7 @@ async function handleBillingCheckout(request, env) {
         url: intasendData.url || intasendData.checkout_url,
         tier: targetTier,
         amount: amount,
-        amount_display: (amount / 100).toFixed(2) + ' KES',
+        amount_display: amount.toFixed(2) + ' KES',
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
