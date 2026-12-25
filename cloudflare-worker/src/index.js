@@ -8,8 +8,8 @@ const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
 // CORS headers
 const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Origin': 'https://selah.evalora-studio.workers.dev',
+  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
@@ -613,6 +613,56 @@ async function handleAIRequest(request, env) {
 }
 
 /**
+ * Handle /api/billing/rates endpoint
+ */
+async function handleBillingRates(request, env) {
+  try {
+    // Fetch USD to KES exchange rate
+    let fxRate = 130; // Fallback rate
+    try {
+      const fxResponse = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
+      if (fxResponse.ok) {
+        const fxData = await fxResponse.json();
+        fxRate = fxData.rates?.KES || fxRate;
+      }
+    } catch (fxError) {
+      console.error('Failed to fetch FX rate, using fallback:', fxError);
+    }
+
+    // Use environment fallback if configured
+    if (env.USD_TO_KES_FALLBACK) {
+      fxRate = parseFloat(env.USD_TO_KES_FALLBACK);
+    }
+
+    // Calculate KES amounts for each tier
+    const tierPrices = {
+      'starter': 4.99,
+      'pro': 14.99,
+      'lifetime': 99.99,
+    };
+
+    const kesAmounts = {};
+    for (const [tier, usdPrice] of Object.entries(tierPrices)) {
+      kesAmounts[tier] = Math.round(usdPrice * fxRate);
+    }
+
+    return new Response(
+      JSON.stringify({
+        fx_rate: fxRate,
+        kes_amounts: kesAmounts,
+      }),
+      { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  } catch (error) {
+    console.error('Rates error:', error);
+    return new Response(
+      JSON.stringify({ error: 'Failed to fetch rates', details: error.message }),
+      { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
+  }
+}
+
+/**
  * Handle /api/billing/checkout endpoint
  */
 async function handleBillingCheckout(request, env) {
@@ -624,9 +674,9 @@ async function handleBillingCheckout(request, env) {
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     const token = authHeader.substring(7);
-    
+
     // Verify Supabase token
     const tokenVerification = await verifySupabaseToken(token, env.SUPABASE_URL, env.SUPABASE_JWT_SECRET);
     if (!tokenVerification.valid) {
@@ -635,49 +685,89 @@ async function handleBillingCheckout(request, env) {
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
+
     const userId = tokenVerification.userId;
-    
-    // Check if user's email is verified
-    if (!tokenVerification.emailConfirmed) {
-      return new Response(
-        JSON.stringify({ 
-          error: 'Email not verified',
-          details: 'Please verify your email address before purchasing.',
-        }),
-        { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-    
+
+    // Note: Email verification is handled via Brevo codes, not Supabase email_confirmed_at
+    // We no longer check email_confirmed_at since we use Brevo verification
+
     const body = await request.json();
-    const { provider = 'intasend', pack = 'starter' } = body;
-    
+    const { provider = 'intasend', pack = 'starter', tier } = body;
+
     if (provider !== 'intasend') {
       return new Response(
         JSON.stringify({ error: 'Only IntaSend is supported' }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
-    
-    // Define credit amounts per pack
-    const creditAmounts = {
-      'starter': 1000,
-      'pro': 3500,
-      'lifetime': 1500, // monthly credit allowance
+
+    // Use tier parameter if provided, otherwise map from pack
+    const tierMap = {
+      'starter': 'starter',
+      'pro': 'pro',
+      'lifetime': 'lifetime',
     };
-    
-    const credits = creditAmounts[pack] || 1000;
-    
-    // IntaSend checkout URL generation
-    // In production, integrate with IntaSend API to create checkout
-    // For now, return a placeholder URL with metadata
-    const checkoutUrl = `https://checkout.intasend.com/?user_id=${userId}&pack=${pack}&credits=${credits}`;
-    
+    const targetTier = tier || tierMap[pack] || 'starter';
+
+    // Get IntaSend keys from environment
+    const publishableKey = env.INTASEND_PUBLISHABLE_KEY;
+    const secretKey = env.INTASEND_SECRET_KEY;
+
+    if (!publishableKey || !secretKey) {
+      return new Response(
+        JSON.stringify({ error: 'IntaSend keys not configured' }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Define prices per tier (in USD)
+    const tierPrices = {
+      'starter': 4.99,
+      'pro': 14.99,
+      'lifetime': 99.99,
+    };
+
+    const price = tierPrices[targetTier] || tierPrices['starter'];
+
+    // Create IntaSend checkout
+    const intasendResponse = await fetch('https://payment.intasend.com/api/v1/checkout/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${secretKey}`,
+      },
+      body: JSON.stringify({
+        amount: price,
+        currency: 'USD',
+        email: tokenVerification.email,
+        first_name: tokenVerification.email?.split('@')[0] || 'User',
+        last_name: '',
+        phone_number: '',
+        redirect_url: 'https://selah.evalora-studio.workers.dev/app',
+        callback_url: `${env.INTASEND_WEBHOOK_CHALLENGE || 'https://selah-api.evalora-studio.workers.dev'}/api/webhooks/intasend`,
+        metadata: {
+          user_id: userId,
+          tier: targetTier,
+        },
+      }),
+    });
+
+    if (!intasendResponse.ok) {
+      const errorText = await intasendResponse.text();
+      console.error('IntaSend checkout error:', errorText);
+      return new Response(
+        JSON.stringify({ error: 'IntaSend checkout failed', details: errorText }),
+        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const intasendData = await intasendResponse.json();
+
     return new Response(
-      JSON.stringify({ 
-        checkout_url: checkoutUrl,
-        credits,
-        pack,
+      JSON.stringify({
+        url: intasendData.url || intasendData.checkout_url,
+        tier: targetTier,
+        amount: price,
       }),
       { status: 200, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
@@ -1371,7 +1461,11 @@ export default {
     if (path === '/api/ai' && request.method === 'POST') {
       return handleAIRequest(request, env);
     }
-    
+
+    if (path === '/api/billing/rates' && request.method === 'GET') {
+      return handleBillingRates(request, env);
+    }
+
     if (path === '/api/billing/checkout' && request.method === 'POST') {
       return handleBillingCheckout(request, env);
     }
