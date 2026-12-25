@@ -1188,7 +1188,6 @@ async function handleBillingCheckout(request, env) {
       email: tokenVerification.email,
       first_name: firstName,
       last_name: '',
-      phone_number: '254700000000', // Required placeholder
       country: 'US',
       address: '',
       city: '',
