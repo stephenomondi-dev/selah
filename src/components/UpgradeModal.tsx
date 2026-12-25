@@ -171,7 +171,7 @@ const UpgradeModal: React.FC<UpgradeModalProps> = ({ isOpen, onClose, currentTie
                       {kesAmounts[tier.id] !== undefined && (
                         <div className="text-night-muted text-xs mt-1">
                           ≈ KES {kesAmounts[tier.id]!.toLocaleString()}
-                          {fxRate && <span className="ml-1 opacity-70">({fxRate.toFixed(2)} USD/KES)</span>}
+                          {fxRate && <span className="ml-1 opacity-70">({fxRate.toFixed(2)} KES/USD)</span>}
                         </div>
                       )}
                       {isFetchingRates && kesAmounts[tier.id] === undefined && (

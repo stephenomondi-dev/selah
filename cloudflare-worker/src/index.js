@@ -634,11 +634,11 @@ async function handleBillingRates(request, env) {
       fxRate = parseFloat(env.USD_TO_KES_FALLBACK);
     }
 
-    // Calculate KES amounts for each tier
+    // Calculate KES amounts for each tier (must match frontend tiers.ts prices)
     const tierPrices = {
-      'starter': 4.99,
-      'pro': 14.99,
-      'lifetime': 99.99,
+      'starter': 9,    // $9 USD
+      'pro': 19,       // $19 USD
+      'lifetime': 99,  // $99 USD
     };
 
     const kesAmounts = {};
@@ -736,11 +736,11 @@ async function handleBillingCheckout(request, env) {
       );
     }
 
-    // Define prices per tier (in USD major currency unit)
+    // Define prices per tier (in USD major currency unit - must match frontend tiers.ts)
     const tierPricesUSD = {
-      'starter': 4.99,
-      'pro': 14.99,
-      'lifetime': 99.99,
+      'starter': 9,    // $9 USD
+      'pro': 19,       // $19 USD
+      'lifetime': 99,  // $99 USD
     };
 
     // Fetch current USD to KES rate
