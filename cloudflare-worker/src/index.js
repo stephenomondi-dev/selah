@@ -269,9 +269,216 @@ async function handleSetSelectedTier(request, env) {
 }
 
 /**
+ * Build styled email template (HTML + plain text)
+ */
+function buildEmailTemplate(type, data) {
+  const escapeHtml = (str) => {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#039;');
+  };
+
+  const baseHtml = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      <title>Selah</title>
+    </head>
+    <body style="margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f5f5f5; color: #333333;">
+      <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f5f5f5;">
+        <tr>
+          <td style="padding: 40px 20px;">
+            <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08);">
+              <!-- Header -->
+              <tr>
+                <td style="padding: 30px 40px; border-bottom: 1px solid #f0f0f0; text-align: center;">
+                  <h1 style="margin: 0; font-size: 28px; font-weight: 600; color: #E2B857; letter-spacing: -0.5px;">Selah</h1>
+                  <p style="margin: 8px 0 0 0; font-size: 14px; color: #888888;">Before the Throne</p>
+                </td>
+              </tr>
+              <!-- Content -->
+              <tr>
+                <td style="padding: 40px;">
+                  {{CONTENT}}
+                </td>
+              </tr>
+              <!-- Footer -->
+              <tr>
+                <td style="padding: 30px 40px; border-top: 1px solid #f0f0f0; text-align: center;">
+                  <p style="margin: 0 0 12px 0; font-size: 13px; color: #888888;">Blessings,<br>The Selah Team</p>
+                  <p style="margin: 0; font-size: 12px; color: #aaaaaa;">
+                    If you didn't request this email, you can safely ignore it.
+                  </p>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>
+  `;
+
+  let content = '';
+  let textContent = '';
+
+  switch (type) {
+    case 'verification':
+      const code = escapeHtml(data.code || '');
+      const verificationUrl = escapeHtml(data.verificationUrl || '');
+      content = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px; color: #333333;">Verify Your Email</h2>
+        <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #555555;">
+          Thank you for signing up for Selah. Please use the verification code below to activate your account:
+        </p>
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 0 auto 30px auto;">
+          <tr>
+            <td style="background-color: #E2B857; color: #ffffff; font-size: 32px; font-weight: 700; letter-spacing: 4px; padding: 20px 40px; border-radius: 8px; text-align: center;">
+              ${code}
+            </td>
+          </tr>
+        </table>
+        <p style="margin: 0 0 12px 0; font-size: 14px; color: #888888;">This code will expire in 15 minutes.</p>
+        ${verificationUrl ? `
+        <p style="margin: 20px 0 0 0; font-size: 14px; color: #555555;">
+          Or click the link below to verify:
+        </p>
+        <p style="margin: 12px 0 0 0;">
+          <a href="${verificationUrl}" style="display: inline-block; background-color: #E2B857; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 500;">Verify Email</a>
+        </p>
+        ` : ''}
+      `;
+      textContent = `Verify Your Email\n\nThank you for signing up for Selah.\n\nYour verification code is: ${code}\n\nThis code will expire in 15 minutes.${verificationUrl ? `\n\nOr visit: ${verificationUrl}` : ''}\n\nBlessings,\nThe Selah Team`;
+      break;
+
+    case 'admin_action':
+      const action = escapeHtml(data.action || '');
+      const reason = escapeHtml(data.reason || '');
+      content = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px; color: #333333;">Account Action Notification</h2>
+        <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #555555;">
+          Your Selah account has been updated by an administrator.
+        </p>
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background-color: #f9f9f9; border-radius: 8px; margin: 0 0 24px 0;">
+          <tr>
+            <td style="padding: 20px;">
+              <p style="margin: 0 0 8px 0; font-size: 13px; color: #888888; text-transform: uppercase; letter-spacing: 0.5px;">Action</p>
+              <p style="margin: 0; font-size: 16px; font-weight: 600; color: #333333;">${action}</p>
+            </td>
+          </tr>
+        </table>
+        ${reason ? `
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background-color: #fff8e6; border-radius: 8px; border: 1px solid #f0e0c0; margin: 0 0 24px 0;">
+          <tr>
+            <td style="padding: 20px;">
+              <p style="margin: 0 0 8px 0; font-size: 13px; color: #888888; text-transform: uppercase; letter-spacing: 0.5px;">Reason</p>
+              <p style="margin: 0; font-size: 15px; color: #555555; line-height: 1.6;">${reason}</p>
+            </td>
+          </tr>
+        </table>
+        ` : ''}
+        <p style="margin: 0; font-size: 14px; color: #555555;">
+          If you have any questions about this action, please contact our support team.
+        </p>
+      `;
+      textContent = `Account Action Notification\n\nYour Selah account has been updated.\n\nAction: ${action}${reason ? `\n\nReason: ${reason}` : ''}\n\nIf you have any questions, please contact support.\n\nBlessings,\nThe Selah Team`;
+      break;
+
+    case 'payment_receipt':
+      const amount = escapeHtml(data.amount || '');
+      const tier = escapeHtml(data.tier || '');
+      const date = escapeHtml(data.date || '');
+      content = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px; color: #333333;">Payment Receipt</h2>
+        <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #555555;">
+          Thank you for your payment to Selah. Your account has been upgraded.
+        </p>
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background-color: #f9f9f9; border-radius: 8px; margin: 0 0 24px 0;">
+          <tr>
+            <td style="padding: 24px;">
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%">
+                <tr>
+                  <td style="padding: 8px 0; border-bottom: 1px solid #e8e8e8;">
+                    <p style="margin: 0; font-size: 13px; color: #888888;">Plan</p>
+                    <p style="margin: 4px 0 0 0; font-size: 16px; font-weight: 600; color: #333333;">${tier}</p>
+                  </td>
+                  <td style="padding: 8px 0; border-bottom: 1px solid #e8e8e8; text-align: right;">
+                    <p style="margin: 0; font-size: 13px; color: #888888;">Amount</p>
+                    <p style="margin: 4px 0 0 0; font-size: 16px; font-weight: 600; color: #E2B857;">${amount}</p>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding: 8px 0;">
+                    <p style="margin: 0; font-size: 13px; color: #888888;">Date</p>
+                    <p style="margin: 4px 0 0 0; font-size: 15px; color: #555555;">${date}</p>
+                  </td>
+                  <td style="padding: 8px 0; text-align: right;">
+                    <p style="margin: 0; font-size: 13px; color: #888888;">Status</p>
+                    <p style="margin: 4px 0 0 0; font-size: 15px; color: #27ae60; font-weight: 500;">Completed</p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+        <p style="margin: 0; font-size: 14px; color: #555555;">
+          You can view your subscription details in the Selah app settings.
+        </p>
+      `;
+      textContent = `Payment Receipt\n\nThank you for your payment to Selah.\n\nPlan: ${tier}\nAmount: ${amount}\nDate: ${date}\nStatus: Completed\n\nYou can view your subscription details in the Selah app settings.\n\nBlessings,\nThe Selah Team`;
+      break;
+
+    case 'security_notice':
+      const securityType = escapeHtml(data.securityType || 'Security Alert');
+      const message = escapeHtml(data.message || '');
+      content = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px; color: #d32f2f;">${securityType}</h2>
+        <p style="margin: 0 0 24px 0; font-size: 15px; line-height: 1.6; color: #555555;">
+          ${message}
+        </p>
+        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="background-color: #fff3f0; border-radius: 8px; border: 1px solid #ffd7d1; margin: 0 0 24px 0;">
+          <tr>
+            <td style="padding: 20px;">
+              <p style="margin: 0; font-size: 14px; color: #c62828; line-height: 1.6;">
+                If you did not initiate this action, please secure your account immediately by changing your password.
+              </p>
+            </td>
+          </tr>
+        </table>
+        <p style="margin: 0; font-size: 14px; color: #555555;">
+          Contact support if you need assistance.
+        </p>
+      `;
+      textContent = `${securityType}\n\n${message}\n\nIf you did not initiate this action, please secure your account immediately by changing your password.\n\nContact support if you need assistance.\n\nBlessings,\nThe Selah Team`;
+      break;
+
+    default:
+      // Fallback template
+      content = `
+        <h2 style="margin: 0 0 20px 0; font-size: 22px; color: #333333;">Notification</h2>
+        <p style="margin: 0; font-size: 15px; line-height: 1.6; color: #555555;">
+          ${escapeHtml(data.message || 'You have a new notification from Selah.')}
+        </p>
+      `;
+      textContent = `Notification\n\n${data.message || 'You have a new notification from Selah.'}\n\nBlessings,\nThe Selah Team`;
+  }
+
+  const htmlContent = baseHtml.replace('{{CONTENT}}', content);
+
+  return { htmlContent, textContent };
+}
+
+/**
  * Send verification email via Brevo
  */
 async function sendVerificationEmail(email, verificationUrl, apiKey) {
+  const template = buildEmailTemplate('verification', { verificationUrl });
   const response = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
     headers: {
@@ -288,20 +495,8 @@ async function sendVerificationEmail(email, verificationUrl, apiKey) {
         email: email,
       }],
       subject: 'Verify your Selah account',
-      htmlContent: `
-        <html>
-          <body>
-            <h2>Welcome to Selah: Before the Throne</h2>
-            <p>Thank you for signing up! Please verify your email address to activate your account.</p>
-            <p>Click the link below to verify:</p>
-            <p><a href="${verificationUrl}" style="background-color: #E2B857; color: white; padding: 12px 24px; text-decoration: none; border-radius: 4px;">Verify Email</a></p>
-            <p>This link will expire in 24 hours.</p>
-            <p>If you didn't create an account, you can safely ignore this email.</p>
-            <p>Blessings,<br>The Selah Team</p>
-          </body>
-        </html>
-      `,
-      textContent: `Welcome to Selah! Verify your email: ${verificationUrl}`,
+      htmlContent: template.htmlContent,
+      textContent: template.textContent,
     }),
   });
 
@@ -339,6 +534,7 @@ async function verifyAdminAccess(token, supabaseUrl, supabaseJwtSecret) {
  */
 async function sendAdminActionEmail(env, targetEmail, action, reason) {
   try {
+    const template = buildEmailTemplate('admin_action', { action, reason });
     const response = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {
@@ -352,19 +548,8 @@ async function sendAdminActionEmail(env, targetEmail, action, reason) {
         },
         to: [{ email: targetEmail }],
         subject: `Account Action: ${action}`,
-        htmlContent: `
-          <html>
-            <body style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
-              <h2 style="color: #E2B857;">Account Action Notification</h2>
-              <p>Your Selah account has been updated.</p>
-              <p><strong>Action:</strong> ${action}</p>
-              ${reason ? `<p><strong>Reason:</strong> ${reason}</p>` : ''}
-              <p>If you have any questions, please contact support.</p>
-              <p>Blessings,<br>The Selah Team</p>
-            </body>
-          </html>
-        `,
-        textContent: `Account Action: ${action}\n${reason ? `Reason: ${reason}\n` : ''}\nIf you have any questions, please contact support.\n\nBlessings,\nThe Selah Team`,
+        htmlContent: template.htmlContent,
+        textContent: template.textContent,
       }),
     });
 
@@ -1570,29 +1755,18 @@ async function handleSendVerification(request, env) {
     // Get sender email from config or env
     const senderEmail = env.BREVO_SENDER_EMAIL || 'noreply@selah.app';
     const senderName = env.BREVO_SENDER_NAME || 'Selah';
-    
-    // Send email via Brevo (exact format that worked in PowerShell test)
-    const emailPayload = {
-      sender: { 
-        name: "Selah",
-        email: "support.velorachat@gmail.com"
-      },
-      to: [{ 
-        email: email
-      }],
-      subject: "Verify your email for Selah",
-      htmlContent: `<h2>Welcome to Selah</h2><p>Your verification code is: <strong>${code}</strong></p><p>This code will expire in 15 minutes.</p>`
-    };
-    
+
+    // Build styled email template
+    const template = buildEmailTemplate('verification', { code });
+
     // Clean API key - trim whitespace only
     const apiKey = env.BREVO_API_KEY.toString().trim();
-    
+
     console.log('Brevo request:', {
       url: 'https://api.brevo.com/v3/smtp/email',
       apiKeyPrefix: apiKey.substring(0, 8) + '...',
-      payload: emailPayload
     });
-    
+
     const brevoResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
       headers: {
@@ -1600,7 +1774,18 @@ async function handleSendVerification(request, env) {
         'Content-Type': 'application/json',
         'api-key': apiKey,
       },
-      body: JSON.stringify(emailPayload),
+      body: JSON.stringify({
+        sender: {
+          name: "Selah",
+          email: "support.velorachat@gmail.com"
+        },
+        to: [{
+          email: email
+        }],
+        subject: "Verify your email for Selah",
+        htmlContent: template.htmlContent,
+        textContent: template.textContent,
+      }),
     });
     
     console.log('Brevo response:', {
@@ -2041,7 +2226,10 @@ async function handleResendVerification(request, env) {
     // Get sender email from config or env
     const senderEmail = env.BREVO_SENDER_EMAIL || 'noreply@selah.app';
     const senderName = env.BREVO_SENDER_NAME || 'Selah';
-    
+
+    // Build styled email template
+    const template = buildEmailTemplate('verification', { code });
+
     // Send email via Brevo (exact format that worked)
     const brevoResponse = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
@@ -2054,7 +2242,8 @@ async function handleResendVerification(request, env) {
         sender: { name: "Selah", email: "support.velorachat@gmail.com" },
         to: [{ email }],
         subject: 'Verify your email for Selah',
-        htmlContent: `<h2>Verify your email</h2><p>Your verification code is: <strong>${code}</strong></p><p>This code will expire in 15 minutes.</p>`,
+        htmlContent: template.htmlContent,
+        textContent: template.textContent,
       }),
     });
     
